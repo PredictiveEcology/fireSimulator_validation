@@ -3,6 +3,10 @@
 ## Definitions are those of the climate comparison of the extreme-fire-years analysis (climCompare.R); a run is one simulated history of the scored years.
 
 climateMetrics <- c(slope = "climate slope", dry10 = "driest 10% of years", wetHalf = "wetter half of years")
+## How each metric is compared with the observed, defined once: a "difference" (sim - obs, 0 is the observed) or a "ratio" (sim / obs, 1 is the observed).
+## The per-run value, the observed rank, the `measure` of the results rows and the page's shading all come from this.
+climateKind <- c(slope = "difference", dry10 = "ratio", wetHalf = "ratio")
+climateRef <- c(difference = 0, ratio = 1)[climateKind]; names(climateRef) <- names(climateKind)
 
 ## the scored years and the covariate standardised over them (`list(years, z)`), or NULL when the ELF has no usable covariate
 climateInputs <- function(elf) {
@@ -37,12 +41,11 @@ scoreClimateResponse <- function(elf) {
   dry <- z >= stats::quantile(z, 0.9); wet <- z <= stats::median(z)
   values <- function(area) c(slope = logSlope(log(area), z), dry10 = sum(area[dry], na.rm = TRUE), wetHalf = sum(area[wet], na.rm = TRUE))   # area: per scored year, in `years` order
   obs <- values(obsBy(elf, "area50", years))
-  ratioTo <- function(v) c(slope = v[["slope"]] - obs[["slope"]],
-                           dry10 = zeroSafeRatio(v[["dry10"]], obs[["dry10"]]), wetHalf = zeroSafeRatio(v[["wetHalf"]], obs[["wetHalf"]]))
+  ratioTo <- function(v) vapply(names(climateKind), function(m) if (climateKind[[m]] == "difference") v[[m]] - obs[[m]] else zeroSafeRatio(v[[m]], obs[[m]]), 0)
   runs <- lapply(split(elf$simYears, elf$simYears$run), function(r) values(r$area50[match(years, r$year)]))
-  v <- do.call(rbind, runs); single <- vapply(runs, ratioTo, numeric(3)); rs <- runSummary(single, at = c(0, 1, 1))
+  v <- do.call(rbind, runs); single <- vapply(runs, ratioTo, numeric(3)); rs <- runSummary(single, at = climateRef); sr <- runSummary(t(v))
   data.frame(level = "ELF", ELF = elf$elf, metric = names(climateMetrics), observed = unname(obs), simMedian = apply(v, 2, stats::median, na.rm = TRUE),
-             simLo = apply(v, 2, stats::quantile, 0.025, na.rm = TRUE, names = FALSE), simHi = apply(v, 2, stats::quantile, 0.975, na.rm = TRUE, names = FALSE),
+             simLo = sr$runLo, simHi = sr$runHi,
              ratio = apply(single, 1, medFinite), runLo = rs$runLo, runHi = rs$runHi, obsRank = rs$obsRank,
              elfLo = NA_real_, elfHi = NA_real_, nELF = 1L, nNonFinite = 0L, nRuns = length(runs), nYears = length(years), row.names = NULL)
 }
@@ -69,7 +72,7 @@ withPooled <- function(x) {
 climateResultRows <- function(climate) {
   if (is.null(climate)) return(NULL)
   p <- climate$level == "pooled"
-  longRows(climate, "C", climate$metric, ifelse(climate$metric == "slope", "difference", "ratio"), climate$ratio, ifelse(p, climate$elfLo, climate$runLo), ifelse(p, climate$elfHi, climate$runHi))
+  longRows(climate, "C", climate$metric, unname(climateKind[climate$metric]), climate$ratio, ifelse(p, climate$elfLo, climate$runLo), ifelse(p, climate$elfHi, climate$runHi))
 }
 
 ## the rows of the page's climate table: the median of the ELFs, then one per ELF; `slope` is the difference sim - obs, `simSlope` the simulated slope (median, single-run range; no rank), `obsSlope` the observed slope; the areas are ratio cells
@@ -80,6 +83,7 @@ climatePageRows <- function(climate) {
     for (m in names(climateMetrics)) { z <- x[x$metric == m, ]; r[[m]] <- rangeCell(z, z$level == "pooled") }
     s <- x[x$metric == "slope", ]
     r$simSlope <- ratioCell(s$simMedian, s$simLo, s$simHi, NA_real_)       # no pooled simulated slope: the cell is empty
+    r$ref <- as.list(c(climateRef, simSlope = NA_real_))                    # what each cell is compared with, for the page's shading
     r$obsSlope <- signif(s$observed, 3)
     r
   }
@@ -143,6 +147,8 @@ slopeSplitPageRows <- function(slopeSplit) {
       r[[paste0("sim", m)]] <- ratioCell(z$simMedian, z$simLo, z$simHi, NA_real_)
       r[[paste0("obs", m)]] <- signif(z$observed, 3)
     }
+    r$ref <- as.list(c(stats::setNames(rep(0, length(slopeSplitMetrics)), names(slopeSplitMetrics)),   # what each cell is compared with, for the page's shading: differences with 0, simulated slopes with nothing
+                       stats::setNames(rep(NA_real_, length(slopeSplitMetrics)), paste0("sim", names(slopeSplitMetrics)))))
     r
   }
   c(list(rowOf("all: median of ELFs", slopeSplit[slopeSplit$level == "pooled", ])),
