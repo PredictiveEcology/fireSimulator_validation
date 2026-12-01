@@ -79,6 +79,7 @@ td a:hover { text-decoration: underline; }
     <a href="#scores">Scores</a>
     <a href="#bias">Bias</a>
     <a href="#climate">Climate response</a>
+    <a href="#location">Location</a>
     <a href="#rank">Observed rank</a>
     <a href="#overview">Overview</a>
     <span class="grp">By metric</span>
@@ -153,6 +154,22 @@ td a:hover { text-decoration: underline; }
       <p class="note">Slopes are in the units of the response: the change in log annual area burned per standard deviation of the ELF's climate covariate over the scored years (higher covariate is drier). Simulated slope: the median over runs. Difference: simulated minus observed, per run, then the median over runs; 0 is the observed response. Driest 10%: simulated over observed area in the years at or above the 90% quantile of the covariate; wetter half: the same for the years at or below its median; 1 is the observed response. Small numbers are the 95% range of single runs (the "all" row: the 2.5-97.5% range over ELFs; it has no simulated or observed slope); "obs N%": the share of runs below the observed. Area is the area in fires of the escape size or more, as in the area row above.</p>
     </section>
 
+    <section id="location">
+      <h2>Where fire happens <small>S6 ignition location, S7 burn location: skill against the ELF's own other years; click a column to sort</small></h2>
+      <div class="tablebox">
+        <table>
+          <thead><tr>
+            <th><button type="button" data-l="elf">ELF</button></th>
+            <th><button type="button" data-l="s6">S6 ignition location skill</button></th>
+            <th><button type="button" data-l="s7">S7 burn location skill</button></th>
+            <th><button type="button" data-l="auc">S7 burn AUC</button></th>
+          </tr></thead>
+          <tbody id="locationRows"></tbody>
+        </table>
+      </div>
+      <p class="note">Skill is 1 &minus; model loss / null loss, over the scored years; 0 is no better than the null, above 0 is better. The null is the ELF's ignitions (S6) or burned cells (S7) of all OTHER years. S6 normalises each map to sum to 1, so it ignores totals. S7 is the Brier score of the share of runs that burned each cell. AUC: 0.5 is chance. Range: the 2.5&ndash;97.5% of single runs (ELF rows), or the bootstrap over ELFs and years (pooled).</p>
+    </section>
+
     <section id="rank">
       <h2>Observed rank <small>is the observed record a plausible draw from the runs?</small></h2>
       <div class="rankbox"><svg id="rankSvg" role="img" aria-label="Share of runs the observed record is above, per ELF and metric"></svg></div>
@@ -189,6 +206,7 @@ const IMG = /*IMG*/{};
 const ROWS = /*ROWS*/[];
 const BIAS = /*BIAS*/[];
 const CLIMATE = /*CLIMATE*/[];
+const LOCATION = /*LOCATION*/[];
 const METRICS = [
   ["areaByYear", "Area by year"], ["annualArea", "Annual area"], ["fireSizes", "Fire sizes"],
   ["ignitions", "Ignitions"], ["escapes", "Escapes"]];
@@ -290,6 +308,8 @@ const plainCell = v => `<td data-v="${v ?? ""}"><span class="v">${v == null ? ""
 sortableTable("bias", "biasRows", "b", BIAS, r => ratioCells(r, ["area", "top10", "ignitions", "escapes", "areaMean", "ignitionsMean", "escapesMean"])
   + ["areaDiff", "ignitionsDiff", "escapesDiff"].map(k => plainCell(r[k])).join(""));
 sortableTable("climate", "climateRows", "c", CLIMATE, r => ratioCells(r, ["simSlope"]) + plainCell(r.obsSlope) + ratioCells(r, ["slope", "dry10", "wetHalf"]));
+
+sortableTable("location", "locationRows", "l", LOCATION, r => ratioCell(r.s6, r.elf, "S6 skill", 0) + ratioCell(r.s7, r.elf, "S7 skill", 0) + ratioCell(r.auc, r.elf, "S7 AUC", 0.5));
 
 function setMetric(m) {
   metric = m; const src = IMG["metric_" + m];

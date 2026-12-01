@@ -8,6 +8,16 @@ climateMetrics <- c(slope = "climate slope", dry10 = "driest 10% of years", wetH
 climateKind <- c(slope = "difference", dry10 = "ratio", wetHalf = "ratio")
 climateRef <- c(difference = 0, ratio = 1)[climateKind]; names(climateRef) <- names(climateKind)
 
+## The scored years of an ELF split by its own climate: `z` (covariate standardised over the scored years), `dry` (z at or above its 90% quantile: the driest 10%), `wet` (z at or below its median: the wetter half).
+## NULL without a covariate of every scored year, with fewer than 3 years or no variation. The one place the dry and wet years are chosen (the ELF's own climate and threshold).
+climateYears <- function(elf) {
+  years <- scoredYears(elf)
+  cv <- covariateOf(elf, years)
+  if (is.null(elf$covariate) || anyNA(cv) || length(years) < 3 || stats::sd(cv) == 0) return(NULL)
+  z <- (cv - mean(cv)) / stats::sd(cv)
+  list(years = years, z = z, dry = z >= stats::quantile(z, 0.9), wet = z <= stats::median(z))
+}
+
 #' Climate response of one ELF
 #'
 #' Three comparisons of the simulated with the observed record over the scored years, each computed for every run alone. Area is `area50` (fires of the escape size or
@@ -24,11 +34,9 @@ climateRef <- c(difference = 0, ratio = 1)[climateKind]; names(climateRef) <- na
 #' @return `data.frame`, one row per metric: `level` ("ELF"), `ELF`, `metric`, `observed` (the observed slope, or area in ha), `simMedian`, `simLo`, `simHi` (median, 2.5% and 97.5% over runs of the run's value), `ratio` (median over runs of the
 #'   run's value relative to the observed: the difference sim - obs for the slope, the ratio for the areas), `runLo`, `runHi` (2.5% and 97.5% of the single runs' `ratio`), `obsRank` (share of runs below the observed), `elfLo`, `elfHi` (NA here), `nELF` (1), `nNonFinite` (0), `nRuns`, `nYears`.
 scoreClimateResponse <- function(elf) {
-  years <- scoredYears(elf)
-  cv <- covariateOf(elf, years)
-  if (is.null(elf$covariate) || anyNA(cv) || length(years) < 3 || stats::sd(cv) == 0) return(NULL)
-  z <- (cv - mean(cv)) / stats::sd(cv)
-  dry <- z >= stats::quantile(z, 0.9); wet <- z <= stats::median(z)
+  g <- climateYears(elf)
+  if (is.null(g)) return(NULL)
+  years <- g$years; z <- g$z; dry <- g$dry; wet <- g$wet
   slopeOf <- function(area) { k <- !is.na(area) & area > 0; if (sum(k) < 3) NA_real_ else unname(stats::coef(stats::lm(log(area[k]) ~ z[k]))[2]) }
   values <- function(area) c(slope = slopeOf(area), dry10 = sum(area[dry], na.rm = TRUE), wetHalf = sum(area[wet], na.rm = TRUE))   # area: per scored year, in `years` order
   obs <- values(obsBy(elf, "area50", years))
@@ -64,8 +72,8 @@ climateResultRows <- function(climate) {
   longRows(climate, "C", climate$metric, unname(climateKind[climate$metric]), climate$ratio, ifelse(p, climate$elfLo, climate$runLo), ifelse(p, climate$elfHi, climate$runHi))
 }
 
-## the rows of the page's climate table: the median of the ELFs, then one per ELF; `slope` is the difference sim - obs, `simSlope` the simulated slope (median, single-run range; no rank), `obsSlope` the observed slope; the areas are ratio cells
-climatePageRows <- function(climate) {
+## the rows of the page's climate table: the median of the ELFs, the pooled ELF-years ([climatePooledYears()]: `dry10` and `wetHalf` only), then one per ELF; `slope` is the difference sim - obs, `simSlope` the simulated slope (median, single-run range; no rank), `obsSlope` the observed slope; the areas are ratio cells
+climatePageRows <- function(climate, pooled = NULL) {
   if (is.null(climate)) return(list())
   rowOf <- function(label, x) {
     r <- list(elf = label)
@@ -76,6 +84,52 @@ climatePageRows <- function(climate) {
     r$obsSlope <- signif(s$observed, 3)
     r
   }
-  c(list(rowOf("all: median of ELFs", climate[climate$level == "pooled", ])),
+  pooledRow <- if (!is.null(pooled)) {            # the pooled ELF-years: the ratio and the bootstrap range over ELFs, no rank; only the area ratios
+    cell <- function(m) { z <- pooled[pooled$metric == m & pooled$measure == "ratio", ]; ratioCell(z$value, z$lo, z$hi, NA_real_) }
+    list(list(elf = "all: pooled ELF-years", dry10 = cell("dry10"), wetHalf = cell("wetHalf"), ref = as.list(c(slope = NA_real_, dry10 = 1, wetHalf = 1, simSlope = NA_real_))))
+  }
+  c(list(rowOf("all: median of ELFs", climate[climate$level == "pooled", ])), pooledRow,
     lapply(unique(climate$ELF[climate$level == "ELF"]), function(id) rowOf(id, climate[climate$level == "ELF" & climate$ELF == id, ])))
+}
+
+## What the pooled-years score compares: dry10 and wetHalf, each over the years of its group.
+climateGroups <- c(dry10 = "dry", wetHalf = "wet")
+
+#' Driest-years score pooled over ELFs
+#'
+#' The per-ELF `dry10` rests on about 4 years, so its single-run range is wide, and its pooled row ([climateTable()]) is the median of ELF ratios. This pools the ELF-years instead:
+#' every ELF's driest 10% of years (its own covariate and threshold, [climateYears()]) form one set; `wetHalf` is pooled the same way over each ELF's wetter half. For each ELF-year the simulated
+#' area is the median over runs of the run's `area50` (a year a run lacks counts as no area) and the observed area is the record's `area50`.
+#' Two numbers: `ratio`, the headline, sum(simulated) / sum(observed) over the ELF-years: the area the model burns in those years over the area burned, so large ELFs weigh most, as they do in area;
+#' `medianRatio`, exp(median over ELF-years of log((sim + 1) / (obs + 1))) with areas in ha, where every ELF-year counts once (the +1 ha keeps years with no fire finite). `ratio` is the headline because
+#' most ELF-years of the wetter half, and some of the driest, have no fire in the model and the record, so `medianRatio` is then exactly 1 and cannot tell a model that burns 2x from one that burns 0.5x.
+#' The interval of both is a cluster bootstrap over ELFs: ELFs are drawn with replacement, each with all its years of the group
+#' (`nBoot` draws, 2.5% and 97.5% quantiles); years are not resampled apart from their ELF.
+#' @param elfs List of ELF inputs ([runWave1()]); ELFs without a usable covariate are left out. @param nBoot Bootstrap draws. @param seed Seed.
+#' @return `data.frame`, one row per `metric` (`dry10`, `wetHalf`) and `measure` (`ratio`, `medianRatio`): `value`, `lo`, `hi` (bootstrap), `nELF`, `nYears` (ELF-years). `NULL` when no ELF has a covariate.
+climatePooledYears <- function(elfs, nBoot = 999, seed = 1) {
+  yrs <- do.call(rbind, lapply(elfs, function(e) {
+    g <- climateYears(e)
+    if (is.null(g)) return(NULL)
+    sim <- vapply(g$years, function(y) { a <- e$simYears$area50[e$simYears$year == y]; if (length(a)) stats::median(a) else 0 }, 0)
+    data.frame(ELF = e$elf, year = g$years, sim = sim, obs = obsBy(e, "area50", g$years), dry = g$dry, wet = g$wet)
+  }))
+  if (is.null(yrs)) return(NULL)
+  stat <- function(d) c(ratio = if (sum(d$obs) > 0) sum(d$sim) / sum(d$obs) else NA_real_, medianRatio = exp(stats::median(log((d$sim + 1) / (d$obs + 1)))))
+  do.call(rbind, lapply(names(climateGroups), function(m) {
+    d <- yrs[yrs[[climateGroups[[m]]]], ]
+    if (!nrow(d)) return(NULL)
+    byElf <- split(d, d$ELF)
+    boot <- withSeed(seed, vapply(seq_len(nBoot), function(b)
+      stat(do.call(rbind, byElf[sample(names(byElf), length(byElf), replace = TRUE)])), numeric(2)))
+    est <- stat(d); q <- apply(boot, 1, quantRange)
+    data.frame(metric = m, measure = names(est), value = unname(est), lo = q[1, ], hi = q[2, ], nELF = length(byElf), nYears = nrow(d), row.names = NULL)
+  }))
+}
+
+## `climatePooledYears()` as rows of the long `results` table: test "C", the metric + "Pooled" in `null` (`dry10Pooled`, `wetHalfPooled`), level "pooled", ELF "all"; `nUnits` is the ELF-years
+climatePooledResultRows <- function(pooled) {
+  if (is.null(pooled)) return(NULL)
+  data.frame(test = "C", null = paste0(pooled$metric, "Pooled"), level = "pooled", ELF = "all", measure = pooled$measure, value = pooled$value, lo = pooled$lo, hi = pooled$hi,
+             nELF = pooled$nELF, nUnits = pooled$nYears, verdict = NA_character_)
 }

@@ -36,19 +36,29 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   rownames(gates) <- NULL
   flagged <- names(gl)[!vapply(gl, attr, TRUE, "meaningful")]
   tag <- function(l) do.call(rbind, Map(function(x, nm) cbind(ELF = nm, x), l, names(l)))
-  s <- lapply(elfs, function(e) list(S1 = scoreS1(e), S2 = scoreS2(e), S3 = scoreS3(e), S4 = scoreS4(e, minHa, nNull, adFun = adFun), S5 = scoreS5(e, nPerm)))
+  s <- lapply(elfs, function(e) list(S1 = scoreS1(e), S2 = scoreS2(e), S3 = scoreS3(e), S4 = scoreS4(e, minHa, nNull, adFun = adFun), S5 = scoreS5(e, nPerm),
+                                 S6 = scoreS6(e), S7 = scoreS7(e)))
+  tagged <- function(f) { l <- Filter(Negate(is.null), lapply(s, f)); if (length(l)) tag(l) }   # S6 and S7 only for the ELFs that have `location`
   perELF <- list(S1 = tag(lapply(s, function(x) x$S1$scores)), S2 = tag(lapply(s, function(x) x$S2$scores)),
                  S3 = tag(lapply(s, function(x) x$S3$scores)), S4ad = tag(lapply(s, function(x) x$S4$ad$scores)),
-                 S4largest = tag(lapply(s, function(x) x$S4$largest$scores)), S5 = tag(lapply(s, `[[`, "S5")))
+                 S4largest = tag(lapply(s, function(x) x$S4$largest$scores)), S5 = tag(lapply(s, `[[`, "S5")),
+                 S6 = tagged(function(x) x$S6$scores), S7 = tagged(function(x) x$S7$scores))
+  perELF <- Filter(Negate(is.null), perELF)                                                              # S6, S7: only when some ELF has `location`
+  runs <- list(S6 = tagged(function(x) x$S6$runs), S7 = tagged(function(x) x$S7$runs))                     # each run's own loss, for the single-run range of the skill
   cal <- list(S1 = tag(lapply(s, function(x) x$S1$cal)), S2 = tag(lapply(s, function(x) x$S2$cal)),
-              S3 = tag(lapply(s, function(x) x$S3$cal)), S4largest = tag(lapply(s, function(x) x$S4$largest$cal)))
+              S3 = tag(lapply(s, function(x) x$S3$cal)), S4largest = tag(lapply(s, function(x) x$S4$largest$cal)), S7 = tagged(function(x) x$S7$cal))
+  cal <- Filter(Negate(is.null), cal)
   perELF$calibration <- cal
-  skillRows <- do.call(rbind, lapply(c("S1", "S2", "S3", "S4ad", "S4largest"), function(tst) {
+  ## S6 and S7 have single runs: the ELF row's lo and hi are the 2.5-97.5% range of the skill of single runs (the others have none)
+  runRange <- function(tst, z) if (!is.null(runs[[tst]])) { r <- runs[[tst]]; r <- r[r$ELF == z$ELF[1], ]; runSkillRange(r, z[z$null == "N1", ]) } else c(NA_real_, NA_real_)
+  runLo <- function(tst, z) runRange(tst, z)[1]; runHi <- function(tst, z) runRange(tst, z)[2]
+  skillRows <- do.call(rbind, lapply(c("S1", "S2", "S3", "S4ad", "S4largest", "S6", "S7"), function(tst) {
     d <- perELF[[tst]]
+    if (is.null(d)) return(NULL)
     do.call(rbind, lapply(unique(d$null), function(nl) {
       x <- d[d$null == nl, ]
       perE <- do.call(rbind, lapply(split(x, x$ELF), function(z) data.frame(level = "ELF", ELF = z$ELF[1], measure = "skill",
-                value = skillScore(z$lossModel, z$lossNull), lo = NA_real_, hi = NA_real_, nELF = 1L, nUnits = nrow(z))))
+                value = skillScore(z$lossModel, z$lossNull), lo = runLo(tst, z), hi = runHi(tst, z), nELF = 1L, nUnits = nrow(z))))
       p <- bootstrapSkill(x, nBoot, seed)
       rbind(data.frame(level = "pooled", ELF = "all", measure = "skill", value = p$skill, lo = p$lo, hi = p$hi, nELF = p$nELF, nUnits = p$nUnits), perE) |>
         transform(test = tst, null = nl)
@@ -56,7 +66,7 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   }))
   calRows <- do.call(rbind, lapply(names(cal), function(tst) {
     d <- cal[[tst]]
-    do.call(rbind, lapply(intersect(c("cover50", "cover90", "logScore"), names(d)), function(m) {
+    do.call(rbind, lapply(intersect(c("cover50", "cover90", "logScore", "auc"), names(d)), function(m) {
       x <- data.frame(ELF = d$ELF, year = d$year, value = as.numeric(d[[m]]))
       p <- bootstrapMean(x, nBoot, seed)
       perE <- do.call(rbind, lapply(split(x, x$ELF), function(z) data.frame(level = "ELF", ELF = z$ELF[1], value = pooledValue(z$value),
@@ -73,14 +83,15 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   rankRows$test <- "S5"; rankRows$null <- ifelse(rankRows$measure == "pPermN0", "N0", "N2")
   bias <- biasTable(elfs, nBoot, seed)
   climate <- climateTable(elfs)
+  climatePooled <- climatePooledYears(elfs, nBoot, seed)
   res <- rbind(skillRows, calRows, rankRows)
   judged <- res$level == "pooled" & res$measure %in% c("skill", "rhoDiff") & res$null %in% c("N1", "N2")   # N0 is a floor, not judged
   res$verdict <- ifelse(judged & is.finite(res$lo),
                         ifelse(res$lo > 0, "beats null", ifelse(res$hi < 0, "worse than null", "no difference")), NA_character_)
   res <- res[, c("test", "null", "level", "ELF", "measure", "value", "lo", "hi", "nELF", "nUnits", "verdict")]
-  res <- rbind(res, biasResultRows(bias), climateResultRows(climate))
+  res <- rbind(res, biasResultRows(bias), climateResultRows(climate), climatePooledResultRows(climatePooled))
   rownames(res) <- NULL
-  list(results = res, gates = gates, bias = bias, climate = climate, perELF = perELF, flagged = flagged)
+  list(results = res, gates = gates, bias = bias, climate = climate, climatePooled = climatePooled, perELF = perELF, flagged = flagged)
 }
 
 bootRankRows <- function(rankD, nBoot, seed) {
