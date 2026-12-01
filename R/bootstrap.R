@@ -5,16 +5,16 @@
 #' @param d `data.frame` with columns `ELF` and `year` and whatever `stat` needs.
 #' @param stat `function(df)` returning a numeric vector; `df` has the resampled rows and an `ELF` column in which
 #'   every drawn ELF has its own label (a copy drawn twice counts twice).
-#' @param nBoot Resamples. @param seed Seed (the caller's RNG state is restored).
+#' @param nBoot Resamples. @param seed Seed (the caller's RNG state is restored). @param resampleYears `FALSE`: a cluster bootstrap, each drawn ELF keeps all its rows.
 #' @return List: `est` (stat on `d`), `lo`, `hi` (2.5% and 97.5% of the resamples, per element of `stat`), `boot`
 #'   (matrix of resamples, one column each).
-bootstrapPooled <- function(d, stat, nBoot = 999, seed = 1) {
+bootstrapPooled <- function(d, stat, nBoot = 999, seed = 1, resampleYears = TRUE) {
   g <- split(d, d$ELF)
   est <- stat(d)
   boot <- withSeed(seed, vapply(seq_len(nBoot), function(b) {
     pick <- sample(names(g), length(g), replace = TRUE)
     stat(do.call(rbind, lapply(seq_along(pick), function(i) {
-      x <- g[[pick[i]]]; x <- x[sample.int(nrow(x), replace = TRUE), , drop = FALSE]; x$ELF <- paste0(pick[i], "#", i); x })))
+      x <- g[[pick[i]]]; if (resampleYears) x <- x[sample.int(nrow(x), replace = TRUE), , drop = FALSE]; x$ELF <- paste0(pick[i], "#", i); x })))
   }, numeric(length(est))))
   boot <- matrix(boot, nrow = length(est))
   q <- apply(boot, 1, stats::quantile, c(0.025, 0.975), na.rm = TRUE, names = FALSE)
