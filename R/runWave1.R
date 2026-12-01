@@ -68,7 +68,7 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
     do.call(rbind, lapply(intersect(c("cover50", "cover90", "logScore", "auc"), names(d)), function(m) {
       x <- data.frame(ELF = d$ELF, year = d$year, value = as.numeric(d[[m]]))
       p <- bootstrapMean(x, nBoot, seed)
-      perE <- do.call(rbind, lapply(split(x, x$ELF), function(z) data.frame(level = "ELF", ELF = z$ELF[1], value = pooledValue(z$value),
+      perE <- do.call(rbind, lapply(split(x[is.finite(x$value), ], x$ELF[is.finite(x$value)]), function(z) data.frame(level = "ELF", ELF = z$ELF[1], value = pooledValue(z$value),
                 lo = NA_real_, hi = NA_real_, nELF = 1L, nUnits = nrow(z))))
       rbind(data.frame(level = "pooled", ELF = "all", p), perE) |> transform(test = tst, null = NA_character_, measure = m)
     }))
