@@ -51,14 +51,13 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   perELF$calibration <- cal
   ## S6 and S7 have single runs: the ELF row's lo and hi are the 2.5-97.5% range of the skill of single runs (the others have none)
   runRange <- function(tst, z) if (!is.null(runs[[tst]])) { r <- runs[[tst]]; r <- r[r$ELF == z$ELF[1], ]; runSkillRange(r, z[z$null == "N1", ]) } else c(NA_real_, NA_real_)
-  runLo <- function(tst, z) runRange(tst, z)[1]; runHi <- function(tst, z) runRange(tst, z)[2]
   skillRows <- do.call(rbind, lapply(c("S1", "S2", "S3", "S4ad", "S4largest", "S6", "S7"), function(tst) {
     d <- perELF[[tst]]
     if (is.null(d)) return(NULL)
     do.call(rbind, lapply(unique(d$null), function(nl) {
       x <- d[d$null == nl, ]
-      perE <- do.call(rbind, lapply(split(x, x$ELF), function(z) data.frame(level = "ELF", ELF = z$ELF[1], measure = "skill",
-                value = skillScore(z$lossModel, z$lossNull), lo = runLo(tst, z), hi = runHi(tst, z), nELF = 1L, nUnits = nrow(z))))
+      perE <- do.call(rbind, lapply(split(x, x$ELF), function(z) { rr <- runRange(tst, z); data.frame(level = "ELF", ELF = z$ELF[1], measure = "skill",
+                value = skillScore(z$lossModel, z$lossNull), lo = rr[1], hi = rr[2], nELF = 1L, nUnits = nrow(z)) }))
       p <- bootstrapSkill(x, nBoot, seed)
       rbind(data.frame(level = "pooled", ELF = "all", measure = "skill", value = p$skill, lo = p$lo, hi = p$hi, nELF = p$nELF, nUnits = p$nUnits), perE) |>
         transform(test = tst, null = nl)

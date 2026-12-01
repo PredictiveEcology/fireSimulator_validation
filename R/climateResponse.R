@@ -119,11 +119,9 @@ climatePooledYears <- function(elfs, nBoot = 999, seed = 1) {
   do.call(rbind, lapply(names(climateGroups), function(m) {
     d <- yrs[yrs[[climateGroups[[m]]]], ]
     if (!nrow(d)) return(NULL)
-    byElf <- split(d, d$ELF)
-    boot <- withSeed(seed, vapply(seq_len(nBoot), function(b)
-      stat(do.call(rbind, byElf[sample(names(byElf), length(byElf), replace = TRUE)])), numeric(2)))
-    est <- stat(d); q <- apply(boot, 1, quantRange)
-    data.frame(metric = m, measure = names(est), value = unname(est), lo = q[1, ], hi = q[2, ], nELF = length(byElf), nYears = nrow(d), row.names = NULL)
+    b <- bootstrapPooled(d, stat, nBoot, seed, resampleYears = FALSE)
+    est <- b$est; q <- rbind(b$lo, b$hi)
+    data.frame(metric = m, measure = names(est), value = unname(est), lo = b$lo, hi = b$hi, nELF = length(unique(d$ELF)), nYears = nrow(d), row.names = NULL)
   }))
 }
 

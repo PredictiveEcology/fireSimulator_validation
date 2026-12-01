@@ -33,6 +33,12 @@ ignitionYear <- function(maps, pts) {
   list(domain = domain, cells = cells, p = p)
 }
 
+## The per-year lists `list(scores, runs, ...)` of S6/S7 as one list of tables (years without a result are NULL and dropped); NULL when none
+bindYears <- function(out) {
+  out <- Filter(Negate(is.null), out)
+  if (length(out)) lapply(stats::setNames(names(out[[1]]), names(out[[1]])), function(n) do.call(rbind, lapply(out, `[[`, n)))
+}
+
 ## The Gaussian kernel of each point of `cells`, summed over every cell of the grid (a vector of length nrow x ncol)
 kernelSum <- function(grid, cells, bandwidth) {
   all <- gridXY(grid, seq_len(grid$nrow * grid$ncol)); xy <- gridXY(grid, cells)
@@ -65,9 +71,7 @@ scoreS6 <- function(elf, bandwidth = ignNullBandwidth, floor = ignNullFloor) {
     list(scores = data.frame(year = y, null = "N1", lossModel = mean(lossRun), lossNull = mean(-log(nul[match(s$cells, s$domain)]))),
          runs = data.frame(year = y, run = seq_along(lossRun), lossModel = lossRun))
   })
-  out <- Filter(Negate(is.null), out)
-  if (!length(out)) return(NULL)
-  list(scores = do.call(rbind, lapply(out, `[[`, "scores")), runs = do.call(rbind, lapply(out, `[[`, "runs")))
+  bindYears(out)
 }
 
 ## Brier score of the probabilities `p` (a vector over the scored cells) against the 0/1 vector `o`
@@ -98,9 +102,7 @@ scoreS7 <- function(elf) {
     list(scores = data.frame(year = y, null = "N1", lossModel = brier(p, o), lossNull = brier(f, o)),
          runs = data.frame(year = y, run = seq_len(nRuns), lossModel = lossRun), cal = data.frame(year = y, auc = aucOf(p, o)))
   })
-  out <- Filter(Negate(is.null), out)
-  if (!length(out)) return(NULL)
-  list(scores = do.call(rbind, lapply(out, `[[`, "scores")), runs = do.call(rbind, lapply(out, `[[`, "runs")), cal = do.call(rbind, lapply(out, `[[`, "cal")))
+  bindYears(out)
 }
 
 ## The 2.5-97.5% range of the skill of each single run: 1 - (the run's losses summed over years) / (the null's)
