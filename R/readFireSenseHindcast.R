@@ -14,6 +14,16 @@ hindcastFinishedYears <- function(hindcastDir, elf, years = seq(1986L, 2021L, 5L
   years[vapply(years, function(y) all(vapply(sets, function(s) all(file.exists(file.path(hindcastDir, elf, y, s, need))), TRUE)), TRUE)]
 }
 
+## The parameter set of the rows of a hindcast file (its `paramSet` column when it has one, else the set folder `s`) and the run (`set * 1000 + rep`)
+hindcastSet <- function(x, s) if ("paramSet" %in% names(x)) as.integer(x$paramSet) else rep(as.integer(s), NROW(x))
+hindcastRun <- function(x, s) hindcastSet(x, s) * 1000L + x$rep
+
+## The reps and the fire sizes of one set folder `d`
+readHindcastSetFiles <- function(d) list(reps = fread0(file.path(d, "hindcast_reps.csv")), sizes = fread0(file.path(d, "hindcast_sizes.csv")))
+
+## The values of the raster of the polygons `v` (field `field`) on `template`: NA where no polygon is
+rasterizedValues <- function(v, template, field = 1) terra::values(terra::rasterize(v, template, field = field, background = NA))[, 1]
+
 #' Simulated side: one row per run-year, and the simulated fire sizes
 #'
 #' Reads `hindcast_reps.csv` and `hindcast_sizes.csv` of every set. A run is a rep of a set (`run = set * 1000 + rep`). The set is the
@@ -26,11 +36,9 @@ hindcastFinishedYears <- function(hindcastDir, elf, years = seq(1986L, 2021L, 5L
 readHindcastSim <- function(hindcastDir, elf, years, sets = 1:5, minHa) {
   both <- lapply(years, function(y) lapply(sets, function(s) {
     d <- file.path(hindcastDir, elf, y, s)
-    r <- fread0(file.path(d, "hindcast_reps.csv")); z <- fread0(file.path(d, "hindcast_sizes.csv"))
-    set <- function(x) if ("paramSet" %in% names(x)) as.integer(x$paramSet) else rep(as.integer(s), NROW(x))
-    run <- function(x) set(x) * 1000L + x$rep
-    list(reps = data.frame(year = y, run = run(r), paramSet = set(r), ignitions = r$ignitions),
-         sizes = data.frame(year = rep(y, NROW(z)), run = if (NROW(z)) run(z) else integer(0), paramSet = if (NROW(z)) set(z) else integer(0),
+    f <- readHindcastSetFiles(d); r <- f$reps; z <- f$sizes
+    list(reps = data.frame(year = y, run = hindcastRun(r, s), paramSet = hindcastSet(r, s), ignitions = r$ignitions),
+         sizes = data.frame(year = rep(y, NROW(z)), run = if (NROW(z)) hindcastRun(z, s) else integer(0), paramSet = if (NROW(z)) hindcastSet(z, s) else integer(0),
                             ha = if (NROW(z)) z$ha else numeric(0)))
   }))
   flat <- unlist(both, recursive = FALSE)
@@ -130,19 +138,24 @@ readHindcastObserved <- function(rec, hindcastDir, elf, scored, minHa) {
        escapeSizeHa = rec$escapeSizeHa, fireCauses = rec$fireCauses)
 }
 
+## A raster's grid as the `grid` of the ELF input (see the top of R/spatialTests.R)
+gridOf <- function(r) list(nrow = terra::nrow(r), ncol = terra::ncol(r), xmin = terra::xmin(r), xmax = terra::xmax(r), ymin = terra::ymin(r), ymax = terra::ymax(r))
+## For each cell of a grid of `n` cells, its number among the scored cells `scoredCells` (0 where it is not scored)
+toScoredIndex <- function(scoredCells, n) { i <- integer(n); i[scoredCells] <- seq_along(scoredCells); i }
+
 #' Where the hindcast ignited and burned, in the `location` of the ELF input (S6, S7)
 #'
 #' Per scored year, over every set: the runs' `hindcast_ignitionProb_rep*.tif` and `hindcast_burnID_rep*.tif` (a cell burned where the burn ID is not NA) and the year's own
 #' `hindcast_observedPoints.gpkg` and `hindcast_observedPolys.gpkg`; the other years' observed points and polygons come from the record `rec` (as [readHindcastObserved()]). Each year is reduced as
 #' it is read ([ignitionYear()], the burned cells of each run), so no stack of maps is held. Burns are on the cells of `core` (the burnable core, as the other tests count them).
 #' @param rec [observedRecord()]. @param hindcastDir,elf,scored,sets As [readHindcastSim()]. @param core [hindcastCore()].
-#' @return `list(ign, burn)`, see the top of `R/spatialTests.R`; `NULL` when the hindcast has no ignition maps.
+#' @return `list(ign, burn)`, see the top of `R/spatialTests.R` (`burn` also has `grid` and `gridCell`, the grid and the grid cell of each scored cell); `NULL` when the hindcast has no ignition maps.
 readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
   dirs <- function(y) file.path(hindcastDir, elf, y, sets)
   maps <- function(y, what) unlist(lapply(dirs(y), function(d) Sys.glob(file.path(d, paste0("hindcast_", what, "_rep*.tif")))))
   if (!length(maps(scored[1], "ignitionProb"))) return(NULL)
   template <- terra::rast(maps(scored[1], "ignitionProb")[1])
-  grid <- list(nrow = terra::nrow(template), ncol = terra::ncol(template), xmin = terra::xmin(template), xmax = terra::xmax(template), ymin = terra::ymin(template), ymax = terra::ymax(template))
+  grid <- gridOf(template)
   own <- function(y, f) { x <- file.path(hindcastDir, elf, y, sets[1], f); if (file.exists(x)) x }
   years <- sort(unique(c(as.integer(names(rec$polys)), scored)))
   asVect <- function(y, what, f) {                    # the hindcast's own file for a scored year, else the record's
@@ -150,8 +163,8 @@ readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
     if (!is.null(x)) terra::vect(x) else if (!is.null(rec[[what]][[as.character(y)]])) terra::unwrap(rec[[what]][[as.character(y)]])
   }
   pointsOf <- lapply(stats::setNames(years, years), function(y) { v <- asVect(y, "points", "hindcast_observedPoints.gpkg"); if (!is.null(v) && NROW(v)) { cl <- terra::cellFromXY(template, terra::crds(v)); cl[!is.na(cl)] } else integer(0) })
-  scoredCells <- which(!is.na(terra::values(core)[, 1])); toScored <- integer(terra::ncell(core)); toScored[scoredCells] <- seq_along(scoredCells)
-  burnedBy <- function(v) { if (is.null(v) || !NROW(v)) return(integer(0)); b <- terra::rasterize(v, core, field = 1, background = NA); i <- toScored[which(!is.na(terra::values(b)[, 1]))]; i[i > 0] }
+  scoredCells <- which(!is.na(terra::values(core)[, 1])); toScored <- toScoredIndex(scoredCells, terra::ncell(core))
+  burnedBy <- function(v) { if (is.null(v) || !NROW(v)) return(integer(0)); i <- toScored[which(!is.na(rasterizedValues(v, core)))]; i[i > 0] }
   obsBurn <- lapply(stats::setNames(years, years), function(y) burnedBy(asVect(y, "polys", "hindcast_observedPolys.gpkg")))
   perYear <- lapply(stats::setNames(scored, scored), function(y) {
     ign <- ignitionYear(terra::rast(maps(y, "ignitionProb")), { f <- own(y, "hindcast_observedPoints.gpkg"); if (!is.null(f)) terra::vect(f) })
@@ -160,7 +173,68 @@ readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
     list(ign = ign, burn = burn, nRuns = length(ids))
   })
   list(ign = list(grid = grid, points = pointsOf, sim = lapply(perYear, `[[`, "ign")),
-       burn = list(nCells = length(scoredCells), nRuns = perYear[[1]]$nRuns, obs = obsBurn, sim = lapply(perYear, `[[`, "burn")))
+       burn = list(nCells = length(scoredCells), nRuns = perYear[[1]]$nRuns, obs = obsBurn, sim = lapply(perYear, `[[`, "burn"), grid = grid, gridCell = scoredCells))
+}
+
+#' Where each simulated fire started
+#'
+#' `fireSense_burnSummary.csv` of every set has one row per fire: its start cell `igLoc` (a cell of the hindcast grid), its time `year` (year + 0.001 x the rep's index, the `time` of `hindcast_reps.csv`) and its size.
+#' The fires of a rep are in the order of `fire_id` in `hindcast_sizes.csv` and of the values of that rep's `hindcast_burnID_rep*.tif`; the sizes of the two files are compared, and a set whose fires do not match stops the read.
+#' @param hindcastDir,elf,years,sets As [readHindcastSim()]. @return `data.frame(year, run, fire, start, ha)`, `run` as in [readHindcastSim()]; `NULL` when no set has the file.
+readHindcastStarts <- function(hindcastDir, elf, years, sets = 1:5) {
+  out <- lapply(years, function(y) lapply(sets, function(s) {
+    d <- file.path(hindcastDir, elf, y, s)
+    bs <- fread0(file.path(d, "fireSense_burnSummary.csv")); f <- readHindcastSetFiles(d); r <- f$reps; z <- f$sizes
+    if (is.null(bs) || is.null(r) || is.null(z) || !NROW(bs)) return(NULL)       # a year without a fire has a header only
+    t0 <- round(bs$year * 1000); i <- match(t0, round(r$time * 1000))
+    if (anyNA(i)) stop("fireSense_burnSummary.csv of ", d, " has a time that no rep of hindcast_reps.csv has")
+    x <- data.frame(year = y, run = hindcastRun(r, s)[i], fire = stats::ave(seq_along(t0), t0, FUN = seq_along), start = bs$igLoc, ha = bs$areaBurnedHa)
+    zz <- data.frame(run = hindcastRun(z, s), fire = z$fire_id, ha = z$ha)
+    j <- match(paste(x$run, x$fire), paste(zz$run, zz$fire))
+    if (anyNA(j) || nrow(zz) != nrow(x) || !isTRUE(all.equal(zz$ha[j], x$ha))) stop("the fires of fireSense_burnSummary.csv and hindcast_sizes.csv of ", d, " do not match, so a fire cannot be tied to its start")
+    x
+  }))
+  out <- Filter(Negate(is.null), unlist(out, recursive = FALSE))
+  if (length(out)) do.call(rbind, out)
+}
+
+#' Is a hindcast in-sample: does it spread the observed escapes?
+#'
+#' An in-sample hindcast (`FS_HC_IGNITIONS=observedEscapes`) seeds the observed escapes, so every run of a year starts the same fires, from the same cells. The hindcast's files record no setting for it (only the folder name does), so it is read from the data:
+#' TRUE when, in every year with a fire, every run of the year started the same fires in the same order, and there are two runs or more.
+#' @param starts [readHindcastStarts()]. @param simYears The `simYears` of [readHindcastSim()] (the runs of each year, with or without a fire).
+hindcastInSample <- function(starts, simYears) {
+  if (is.null(starts) || !nrow(starts) || length(unique(simYears$run)) < 2L) return(FALSE)
+  all(vapply(split(starts, starts$year), function(z) {
+    seqs <- tapply(z$start[order(z$fire)], z$run[order(z$fire)], paste, collapse = ",")
+    length(seqs) == sum(simYears$year == z$year[1]) && length(unique(seqs)) == 1L
+  }, TRUE))
+}
+
+#' The seeded observed escapes: S8 and S9's input
+#'
+#' Each distinct start of `starts` is an observed escape that the run seeded. Its observed fire is the polygon of the year's `hindcast_observedPolys.gpkg` that holds the start cell (a start in no polygon is dropped, and counted in a message); its whole
+#' extent, rasterized on the burnable cells (`flammable`, core and buffer, as the simulated fire spreads), gives the observed size, and the cells of it that are scored (`gridCell`) the observed burned cells.
+#' @param starts [readHindcastStarts()]. @param hindcastDir,elf,scored,sets As [readHindcastLocation()]. @param flammable [hindcastFlammable()]. @param gridCell `location$burn$gridCell`.
+#' @return `list(fires, sizes, obsCells)`, see the top of `R/escapeTests.R`; `NULL` when no start is in a polygon.
+readHindcastSeeded <- function(starts, hindcastDir, elf, scored, sets, flammable, gridCell) {
+  toScored <- toScoredIndex(gridCell, terra::ncell(flammable)); cellHa <- prod(terra::res(flammable)) / 1e4
+  one <- lapply(scored, function(y) {
+    st <- unique(starts$start[starts$year == y]); f <- file.path(hindcastDir, elf, y, sets[1], "hindcast_observedPolys.gpkg")
+    if (!length(st) || !file.exists(f)) return(NULL)
+    v <- terra::vect(f); v$idx <- seq_len(NROW(v))
+    id <- rasterizedValues(v, flammable, "idx")
+    k <- id[st]
+    list(fires = data.frame(year = y, start = st[!is.na(k)], obsHa = vapply(k[!is.na(k)], function(p) sum(id == p, na.rm = TRUE) * cellHa, 0)),
+         obsCells = do.call(rbind, lapply(which(!is.na(k)), function(j) { i <- toScored[which(id == k[j])]; data.frame(year = y, start = st[j], cell = i[i > 0]) })),
+         dropped = sum(is.na(k)))
+  })
+  one <- Filter(Negate(is.null), one)
+  if (!length(one)) return(NULL)
+  if (sum(vapply(one, `[[`, 0, "dropped"))) message(elf, ": ", sum(vapply(one, `[[`, 0, "dropped")), " seeded escapes start in no observed polygon and are not scored in S8 and S9")
+  fires <- do.call(rbind, lapply(one, `[[`, "fires"))
+  list(fires = fires, obsCells = do.call(rbind, lapply(one, `[[`, "obsCells")),
+       sizes = merge(starts[starts$year %in% scored, c("year", "run", "start", "ha")], fires[c("year", "start")], by = c("year", "start"))[c("year", "run", "start", "ha")])
 }
 
 #' ELF median of the fit's climate covariate (CMD) for every year of the record
@@ -213,12 +287,13 @@ burnRate <- function(core, obsYears) {
 #' @param cores Forked workers for the observed record. @param fireCauses,escapeSizeHa See [observedRecord()]; use the ones the hindcast ran with.
 #' @param covariateDir Hindcast folder the climate covariate is read from ([readHindcastCovariate()]); a replay hindcast has none of its own.
 #' @param minHa Escape size scored (the simulated and observed `escapes`, `area50` and sizes); default `escapeSizeHa`.
+#' @param inSample Is the hindcast in-sample (it spreads the observed escapes; [hindcastInSample()])? `NA` (default): read it from the data; `TRUE`/`FALSE`: as given.
 #' @return The list [runWave1()] documents, with `burnableHa` and `burnRate` ([burnRate()]) and the escape definition of the observed record
 #'   (`escapeSizeHa`, `fireCauses`); `NULL` if no year is finished.
 readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath, nbacPath, obsCacheDir,
                                   years = seq(1986L, 2021L, 5L), sets = 1:5, inputsDir = "/mnt/fast/inputs", cores = 1L,
                                   fireCauses = fireSenseUtils::fireSenseFireCauses, escapeSizeHa = fireSenseUtils::fireSenseEscapeSizeHa,
-                                  minHa = escapeSizeHa, covariateDir = hindcastDir) {
+                                  minHa = escapeSizeHa, covariateDir = hindcastDir, inSample = NA) {
   done <- hindcastFinishedYears(hindcastDir, elf, years, sets)
   if (!length(done)) return(NULL)
   sim <- readHindcastSim(hindcastDir, elf, done, sets, minHa)
@@ -228,10 +303,13 @@ readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath,
                         cores = cores, fireCauses = fireCauses, escapeSizeHa = escapeSizeHa)
   obs <- readHindcastObserved(rec, hindcastDir, elf, done, minHa)
   location <- readHindcastLocation(rec, hindcastDir, elf, done, sets, core)
+  starts <- readHindcastStarts(hindcastDir, elf, done, sets)
+  if (is.na(inSample)) inSample <- hindcastInSample(starts, sim$simYears)
+  if (inSample && !is.null(location) && !is.null(starts)) location$seeded <- readHindcastSeeded(starts, hindcastDir, elf, done, sets, hindcastFlammable(burnMap), location$burn$gridCell)
   fit <- if (is.null(ledgerFile)) list() else readLedgerRow(ledgerFile, elf)
   fit$fitAreaHa <- obs$fitAreaHa; fit$totalAreaHa <- obs$nbacAreaHa
   c(list(elf = elf), sim, obs[c("obsYears", "obsSizes", "escapeSizeHa", "fireCauses")], burnRate(core, obs$obsYears),
-    list(covariate = readHindcastCovariate(covariateDir, elf, core), fit = fit, location = location))
+    list(covariate = readHindcastCovariate(covariateDir, elf, core), fit = fit, location = location, inSample = inSample))
 }
 
 #' The files [readFireSenseHindcast()] reads for one ELF
@@ -240,7 +318,7 @@ readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath,
 #' sidecar files) of the scored `years` and `sets`. @param elf,hindcastDir,inputsDir,covariateDir,ledgerFile,nfdbPath,nbacPath,years,sets As [readFireSenseHindcast()].
 #' @return Character vector of the files that exist.
 hindcastReadFiles <- function(elf, hindcastDir, inputsDir, covariateDir, ledgerFile, nfdbPath, nbacPath, years, sets) {
-  hc <- function(d) list.files(file.path(d, elf, c("climate", outer(years, sets, file.path))), "^hindcast_.*\\.(csv|tif|gpkg)$|^[A-Za-z]+_historical_.*\\.tif$", recursive = TRUE, full.names = TRUE)
+  hc <- function(d) list.files(file.path(d, elf, c("climate", outer(years, sets, file.path))), "^hindcast_.*\\.(csv|tif|gpkg)$|^[A-Za-z]+_historical_.*\\.tif$|^fireSense_burnSummary\\.csv$", recursive = TRUE, full.names = TRUE)
   shp <- unlist(lapply(c(nfdbPath, nbacPath), function(f) Sys.glob(paste0(tools::file_path_sans_ext(f), ".*"))))
   f <- c(hc(hindcastDir), hc(covariateDir), Sys.glob(file.path(inputsDir, elf, c("", "NRV/370/1"), paste0("rtml_", elf, ".tif"))), ledgerFile, shp)
   sort(unique(f[file.exists(f)]))
@@ -249,7 +327,7 @@ hindcastReadFiles <- function(elf, hindcastDir, inputsDir, covariateDir, ledgerF
 ## the inner functions readFireSenseHindcast() calls: Cache() sees the body of the function it is given, not of these
 readerCallees <- c("hindcastFinishedYears", "readHindcastSim", "hindcastBurnMap", "hindcastCore", "hindcastFlammable", "observedRecord",
                    "buildObservedRecord", "readHindcastObserved", "readLedgerRow", "burnRate", "readHindcastCovariate", "fread0",
-                   "readHindcastLocation", "ignitionYear")
+                   "readHindcastLocation", "ignitionYear", "hindcastSet", "hindcastRun", "gridOf", "toScoredIndex", "readHindcastSetFiles", "rasterizedValues", "readHindcastStarts", "hindcastInSample", "readHindcastSeeded")
 
 #' Read every finished ELF's hindcast, each read cached
 #'
