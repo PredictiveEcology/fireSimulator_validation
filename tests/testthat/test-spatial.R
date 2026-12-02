@@ -130,3 +130,13 @@ test_that("the page carries the location table and the pooled ELF-years row of t
   cl <- jsonlite::fromJSON(sub(";.*", "", sub(".*const CLIMATE = ", "", h)), simplifyVector = FALSE)
   expect_true("all: pooled ELF-years" %in% vapply(cl, `[[`, "", "elf"))
 })
+
+test_that("a year with no observed burn (AUC NA) does not make the ELF's AUC row NA", {
+  skip_if_not_installed("kSamples")
+  bt <- c(rep(0.3, 100), rep(0.01, 900))
+  e <- toyElf(name = "a", perfect = TRUE, seed = 1); e$location <- burnToy(bt, bt, seed = 1)$location
+  e$location$burn$obs[["1991"]] <- integer(0)                         # nothing burned in 1991: its AUC is NA
+  r <- runWave1(list(e), toyMinHa, nBoot = 20, nNull = 19, nPerm = 99)$results
+  a <- r[r$test == "S7" & r$measure == "auc", ]
+  expect_true(all(is.finite(a$value)))
+})
