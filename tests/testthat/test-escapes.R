@@ -55,6 +55,19 @@ test_that("S9: a perfect shape has AUC 1 and all its cells inside the circle; a 
   expect_true(all(r$scores$shareInside == 1))
 })
 
+test_that("S9: the distance-only baseline is 1 for a compact fire, so a perfect model has difference 0 and a random one about -0.5; a fire off its start is 0, so the model that knows it gains 1", {
+  p <- scoreS9(seedToy("perfect", seed = 3))
+  expect_true(all(p$scores$aucDist > 0.97)); expect_true(all(abs(p$runs$aucDiff) < 0.03))      # ties at the circle's edge count half
+  r <- scoreS9(seedToy("random", seed = 3))
+  expect_lt(abs(stats::median(r$scores$auc - r$scores$aucDist) + 0.5), 0.1)
+  e <- seedToy("perfect", nFires = 5L, seed = 5); xy <- gridXY(e$location$burn$grid, 1:1600)
+  ring <- Map(function(s, n) { near <- circleCells(xy, c(xy$x[s], xy$y[s]), 2 * n); setdiff(near, circleCells(xy, c(xy$x[s], xy$y[s]), n)) }, e$location$seeded$fires$start, vapply(split(e$location$seeded$obsCells$cell, e$location$seeded$obsCells$year), length, 0L))
+  e$location$seeded$obsCells <- do.call(rbind, Map(function(y, s, b) data.frame(year = y, start = s, cell = b), e$location$seeded$fires$year, e$location$seeded$fires$start, ring))
+  e$location$burn$sim <- lapply(stats::setNames(e$location$seeded$fires$year, e$location$seeded$fires$year), function(y) do.call(rbind, lapply(1:20, function(r) data.frame(cell = ring[[match(y, e$location$seeded$fires$year)]], run = r))))
+  s <- scoreS9(e)
+  expect_true(all(s$scores$aucDist < 0.03)); expect_true(all(s$scores$auc == 1)); expect_true(all(s$runs$aucDiff > 0.97))
+})
+
 test_that("S9: the share of the fire inside the circle is reported when the fire is elongated, and its cells outside are not counted", {
   e <- seedToy("perfect", nFires = 1L, seed = 4); n <- 1600L
   e$location$seeded$obsCells <- data.frame(year = 1986L, start = e$location$seeded$fires$start, cell = c(e$location$seeded$obsCells$cell, 1L, 1600L))   # two far cells, burned in every run
@@ -71,7 +84,7 @@ test_that("S7 is absent for an in-sample run and present for a normal one; S8 an
   a <- runWave1(list(mk("perfect", TRUE)), toyMinHa, nBoot = 20, nNull = 19, nPerm = 99)$results
   expect_false("S7" %in% a$test); expect_true(all(c("S8", "S9") %in% a$test))
   expect_equal(sort(unique(a$measure[a$test == "S8"])), c("log2ratio", "nFires", "rho"))
-  expect_equal(sort(unique(a$measure[a$test == "S9"])), c("auc", "nFires", "shareInside"))
+  expect_equal(sort(unique(a$measure[a$test == "S9"])), c("auc", "aucDiff", "aucDist", "nFires", "shareInside"))
   expect_equal(a$value[a$test == "S8" & a$measure == "rho" & a$level == "ELF"], 1)
   expect_equal(a$value[a$test == "S9" & a$measure == "auc" & a$level == "pooled"], 1)
   expect_equal(a$value[a$test == "S8" & a$measure == "nFires" & a$level == "ELF"], 8)  # the toy ELF scores every fifth year: 8 fires
@@ -98,7 +111,7 @@ test_that("the page's `Given an escape` rows: pooled first, then one per ELF; no
   a <- runWave1(list(mk(1), mk(2)), toyMinHa, nBoot = 20, nNull = 19, nPerm = 99)$results
   r <- escapePageRows(a)
   expect_equal(vapply(r, `[[`, "", "elf"), c("all: pooled", "t1", "t2"))
-  expect_equal(r[[2]]$rho[1], 1); expect_equal(r[[2]]$auc[1], 1); expect_equal(r[[2]]$n8, 8)
+  expect_equal(r[[2]]$rho[1], 1); expect_equal(r[[2]]$auc[1], 1); expect_equal(r[[2]]$diff[1], 0, tolerance = 0.03); expect_equal(r[[2]]$dist[1], 1, tolerance = 0.03); expect_equal(r[[2]]$n8, 8)
   expect_length(escapePageRows(a[!a$test %in% c("S8", "S9"), ]), 0)
 })
 

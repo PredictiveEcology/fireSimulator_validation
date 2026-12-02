@@ -15,10 +15,21 @@ poolRatios <- function(x) {
        nELF = nrow(x), nNonFinite = sum(!is.finite(x$ratio)), nYears = sum(x$nYears), obsRank = medFinite(x$obsRank))
 }
 
-## Rows of the long `results` table: `value`, `lo`, `hi` for the rows of `x` (`level`, `ELF`, `nELF`, `nYears`, `nRuns`); `nUnits` is the years of a pooled row, else the runs
-longRows <- function(x, test, null, measure, value, lo, hi)
+## Rows of the long `results` table: `value`, `lo`, `hi` for the rows of `x` (`level`, `ELF`, `nELF`, `nYears`, `nRuns`); `nUnits` is, unless given, the years of a pooled row, else the runs
+longRows <- function(x, test, null, measure, value, lo, hi, nUnits = ifelse(x$level == "pooled", x$nYears, x$nRuns))
   data.frame(test = test, null = null, level = x$level, ELF = x$ELF, measure = measure, value = value, lo = lo, hi = hi,
-             nELF = x$nELF, nUnits = ifelse(x$level == "pooled", x$nYears, x$nRuns), verdict = NA_character_)
+             nELF = x$nELF, nUnits = nUnits, verdict = NA_character_)
+
+## One cell of a page table from the long `results` rows `z`: `ratioCell(value, lo, hi)` of the test and measure, NULL if there is none
+resultCell <- function(z, tst, m) { r <- z[z$test == tst & z$measure == m, ]; if (nrow(r)) ratioCell(r$value[1], r$lo[1], r$hi[1], NA_real_) else NULL }
+
+## The rows of a page table of the tests `tests`: the pooled row, then one per ELF; `rowOf(label, z)` makes a row from the results rows `z` of that label; none without rows of the tests
+pageRowsOf <- function(results, tests, rowOf) {
+  x <- results[results$test %in% tests, ]
+  if (!nrow(x)) return(list())
+  c(list(rowOf("all: pooled", x[x$level == "pooled", ])),
+    lapply(unique(x$ELF[x$level == "ELF"]), function(id) rowOf(id, x[x$level == "ELF" & x$ELF == id, ])))
+}
 
 ## A cell of the page's tables: `c(value, low, high, obsRank)`, low and high the range of single runs (ELF rows) or over ELFs (pooled); `value` is the ratio (or, for a difference, `x$ratio`)
 rangeCell <- function(x, pooled) ratioCell(x$ratio, if (pooled) x$elfLo else x$runLo, if (pooled) x$elfHi else x$runHi, x$obsRank)

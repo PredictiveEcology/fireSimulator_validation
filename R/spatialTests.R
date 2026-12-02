@@ -114,11 +114,5 @@ runSkillRange <- function(runs, scores) {
 }
 
 ## The rows of the page's location table: the pooled row, then one per ELF; cells are `c(value, low, high, NA)` of S6 skill, S7 skill (low, high: range of single runs, or bootstrap for the pooled row) and S7 AUC (median over years)
-locationPageRows <- function(results) {
-  x <- results[results$test %in% c("S6", "S7"), ]
-  if (!nrow(x)) return(list())
-  cell <- function(z, tst, m) { r <- z[z$test == tst & z$measure == m, ]; if (nrow(r)) ratioCell(r$value[1], r$lo[1], r$hi[1], NA_real_) else NULL }
-  rowOf <- function(label, z) list(elf = label, s6 = cell(z, "S6", "skill"), s7 = cell(z, "S7", "skill"), auc = cell(z, "S7", "auc"))
-  c(list(rowOf("all: pooled", x[x$level == "pooled", ])),
-    lapply(unique(x$ELF[x$level == "ELF"]), function(id) rowOf(id, x[x$level == "ELF" & x$ELF == id, ])))
-}
+locationPageRows <- function(results)
+  pageRowsOf(results, c("S6", "S7"), function(label, z) list(elf = label, s6 = resultCell(z, "S6", "skill"), s7 = resultCell(z, "S7", "skill"), auc = resultCell(z, "S7", "auc")))

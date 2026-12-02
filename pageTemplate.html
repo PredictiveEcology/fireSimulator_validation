@@ -180,14 +180,16 @@ td a:hover { text-decoration: underline; }
             <th><button type="button" data-g="rho">S8 size rank correlation</button></th>
             <th><button type="button" data-g="size">S8 size: log<sub>2</sub>(sim / obs)</button></th>
             <th><button type="button" data-g="n8">S8 fires</button></th>
+            <th><button type="button" data-g="diff">S9 shape AUC minus distance-only AUC</button></th>
             <th><button type="button" data-g="auc">S9 shape AUC</button></th>
+            <th><button type="button" data-g="dist">S9 distance-only AUC</button></th>
             <th><button type="button" data-g="inside">S9 share of the fire inside the circle</button></th>
             <th><button type="button" data-g="n9">S9 fires</button></th>
           </tr></thead>
           <tbody id="givenRows"></tbody>
         </table>
       </div>
-      <p class="note">Only for runs that spread the observed escapes from their real starts (in-sample); S7 is not scored there, because the fires start where the observed ones did. S8: for each seeded escape, the median over runs of the final size of the fire that grew from it, against its observed size: the Spearman correlation over the fires (1 is the right order), and the median log<sub>2</sub> of simulated over observed size (0 is the right size, 1 is twice as big). S9: the circle centred on the start that holds twice the fire's observed cells (as many 0s as 1s); each cell is scored by the share of runs that burned it, and the fire's AUC is 0.5 for chance and 1 for the right shape; the ELF value is the median over fires. Observed cells outside the circle are not counted; their share is in the last-but-one column. Range: the 2.5&ndash;97.5% of single runs (ELF rows), or the bootstrap over ELFs and fires (pooled).</p>
+      <p class="note">Only for runs that spread the observed escapes from their real starts (in-sample); S7 is not scored there, because the fires start where the observed ones did. S8: for each seeded escape, the median over runs of the final size of the fire that grew from it, against its observed size: the Spearman correlation over the fires (1 is the right order), and the median log<sub>2</sub> of simulated over observed size (0 is the right size, 1 is twice as big). S9: the circle centred on the start that holds twice the fire's observed cells (as many 0s as 1s); each cell is scored by the share of runs that burned it, and the fire's AUC is 0.5 for chance and 1 for the right shape; the ELF value is the median over fires. The distance-only AUC scores each cell of the circle by its closeness to the start alone (the baseline: compact fires are near their start); the headline is the model's AUC minus it, 0 meaning the model adds nothing to distance. Observed cells outside the circle are not counted; their share is in the last-but-one column. Range: the 2.5&ndash;97.5% of single runs (ELF rows), or the bootstrap over ELFs and fires (pooled).</p>
     </section>
 
     <section id="climateSplit">
@@ -355,7 +357,7 @@ sortableTable("climate", "climateRows", "c", CLIMATE, r => ratioCells(r, ["simSl
 sortableTable("climateSplit", "climateSplitRows", "s", SLOPESPLIT, r => ["Ignitions", "EscapeRate", "Size"].map(m => ratioCells(r, ["simslope" + m]) + plainCell(r["obsslope" + m]) + ratioCells(r, ["slope" + m])).join(""));
 
 sortableTable("location", "locationRows", "l", LOCATION, r => ratioCell(r.s6, r.elf, "S6 skill", 0) + ratioCell(r.s7, r.elf, "S7 skill", 0) + ratioCell(r.auc, r.elf, "S7 AUC", 0.5));
-sortableTable("given", "givenRows", "g", ESCAPE, r => ratioCell(r.rho, r.elf, "S8 rho", 1) + ratioCell(r.size, r.elf, "S8 size", 0) + plainCell(r.n8) + ratioCell(r.auc, r.elf, "S9 AUC", 0.5) + ratioCell(r.inside, r.elf, "S9 inside", 1) + plainCell(r.n9));
+sortableTable("given", "givenRows", "g", ESCAPE, r => ratioCell(r.rho, r.elf, "S8 rho", 1) + ratioCell(r.size, r.elf, "S8 size", 0) + plainCell(r.n8) + ratioCell(r.diff, r.elf, "S9 AUC difference", 0) + ratioCell(r.auc, r.elf, "S9 AUC", 0.5) + ratioCell(r.dist, r.elf, "S9 distance AUC", 0.5) + ratioCell(r.inside, r.elf, "S9 inside", 1) + plainCell(r.n9));
 
 function setMetric(m) {
   metric = m; const src = IMG["metric_" + m];
