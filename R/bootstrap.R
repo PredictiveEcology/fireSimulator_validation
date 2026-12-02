@@ -47,6 +47,12 @@ bootstrapMean <- function(d, nBoot = 999, seed = 1) {
   data.frame(value = b$est, lo = b$lo, hi = b$hi, nELF = length(unique(d$ELF)), nUnits = nrow(d))
 }
 
+## Spearman correlation of two vectors; NA with fewer than 3 pairs or no spread in either (the pairs with an NA are left out)
+rankCor <- function(a, b) {
+  ok <- is.finite(a) & is.finite(b); a <- a[ok]; b <- b[ok]
+  if (length(a) > 2 && stats::sd(a) > 0 && stats::sd(b) > 0) stats::cor(a, b, method = "spearman") else NA_real_
+}
+
 #' Pooled Spearman of the model and of an index, and the paired difference, with a bootstrap interval
 #'
 #' The statistic is the median over ELFs of the ELF's Spearman correlations. Model and index are resampled on the same
@@ -55,9 +61,8 @@ bootstrapMean <- function(d, nBoot = 999, seed = 1) {
 #' @param d `data.frame(ELF, year, obs, simMedian, ref)`. @inheritParams bootstrapPooled
 #' @return `data.frame(measure = c("rhoModel", "rhoIndex", "rhoDiff"), value, lo, hi)`.
 bootstrapRankDiff <- function(d, nBoot = 999, seed = 1) {
-  rho <- function(a, b) if (length(a) > 2 && stats::sd(a) > 0 && stats::sd(b) > 0) stats::cor(a, b, method = "spearman") else NA_real_
   stat <- function(df) {
-    r <- do.call(rbind, lapply(split(df, df$ELF), function(x) c(rho(x$obs, x$simMedian), rho(x$obs, x$ref))))
+    r <- do.call(rbind, lapply(split(df, df$ELF), function(x) c(rankCor(x$obs, x$simMedian), rankCor(x$obs, x$ref))))
     c(stats::median(r[, 1], na.rm = TRUE), stats::median(r[, 2], na.rm = TRUE), stats::median(r[, 1] - r[, 2], na.rm = TRUE))
   }
   b <- bootstrapPooled(d[is.finite(d$ref), , drop = FALSE], stat, nBoot, seed)

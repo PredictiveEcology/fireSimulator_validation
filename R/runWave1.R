@@ -16,6 +16,7 @@
 #'   \item `obsYears`: `data.frame(year, ignitions, escapes, area50)`, the observed record, every year (scored years included).
 #'   \item `obsSizes`: `data.frame(year, ha)`, observed fire sizes, every year.
 #'   \item `burnableHa`, `burnRate`: burnable area (ha) and mean annual observed area burned over it (% per year, [burnRate()]); optional (NA = ordered last on the page).
+#'   \item `location`, `inSample`: optional; where fire happens (S6, S7, see `R/spatialTests.R`). `inSample = TRUE` marks a hindcast that spreads the observed escapes: S7 is not scored, and `location$seeded` gives S8 and S9 (see `R/escapeTests.R`).
 #'   \item `covariate`: `data.frame(year, value)`, the ELF median of the fit's climate covariate, every year.
 #'   \item `fit`: list with `objective` (ledger objective values), `pipelineObjective` (the same objective recomputed by the
 #'     pipeline, per replicate; `NULL` if not available), `pc` (`p_c` of each kept set) and `p50`, `fitAreaHa` (area of the
@@ -37,14 +38,15 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   flagged <- names(gl)[!vapply(gl, attr, TRUE, "meaningful")]
   tag <- function(l) do.call(rbind, Map(function(x, nm) cbind(ELF = nm, x), l, names(l)))
   s <- lapply(elfs, function(e) list(S1 = scoreS1(e), S2 = scoreS2(e), S3 = scoreS3(e), S4 = scoreS4(e, minHa, nNull, adFun = adFun), S5 = scoreS5(e, nPerm),
-                                 S6 = scoreS6(e), S7 = scoreS7(e)))
-  tagged <- function(f) { l <- Filter(Negate(is.null), lapply(s, f)); if (length(l)) tag(l) }   # S6 and S7 only for the ELFs that have `location`
+                                 S6 = scoreS6(e), S7 = scoreS7(e), S8 = scoreS8(e), S9 = scoreS9(e)))
+  tagged <- function(f) { l <- Filter(Negate(is.null), lapply(s, f)); if (length(l)) tag(l) }   # S6 and S7 only for the ELFs that have `location`, S7 not for in-sample ones, S8 and S9 only for those
   perELF <- list(S1 = tag(lapply(s, function(x) x$S1$scores)), S2 = tag(lapply(s, function(x) x$S2$scores)),
                  S3 = tag(lapply(s, function(x) x$S3$scores)), S4ad = tag(lapply(s, function(x) x$S4$ad$scores)),
                  S4largest = tag(lapply(s, function(x) x$S4$largest$scores)), S5 = tag(lapply(s, `[[`, "S5")),
-                 S6 = tagged(function(x) x$S6$scores), S7 = tagged(function(x) x$S7$scores))
-  perELF <- Filter(Negate(is.null), perELF)                                                              # S6, S7: only when some ELF has `location`
-  runs <- list(S6 = tagged(function(x) x$S6$runs), S7 = tagged(function(x) x$S7$runs))                     # each run's own loss, for the single-run range of the skill
+                 S6 = tagged(function(x) x$S6$scores), S7 = tagged(function(x) x$S7$scores),
+                 S8 = tagged(function(x) x$S8$scores), S9 = tagged(function(x) x$S9$scores))
+  perELF <- Filter(Negate(is.null), perELF)                                                              # S6 to S9: only when some ELF has `location`
+  runs <- list(S6 = tagged(function(x) x$S6$runs), S7 = tagged(function(x) x$S7$runs), S8 = tagged(function(x) x$S8$runs), S9 = tagged(function(x) x$S9$runs))                     # each run's own loss, for the single-run range of the skill
   cal <- list(S1 = tag(lapply(s, function(x) x$S1$cal)), S2 = tag(lapply(s, function(x) x$S2$cal)),
               S3 = tag(lapply(s, function(x) x$S3$cal)), S4largest = tag(lapply(s, function(x) x$S4$largest$cal)), S7 = tagged(function(x) x$S7$cal))
   cal <- Filter(Negate(is.null), cal)
@@ -89,7 +91,7 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   res$verdict <- ifelse(judged & is.finite(res$lo),
                         ifelse(res$lo > 0, "beats null", ifelse(res$hi < 0, "worse than null", "no difference")), NA_character_)
   res <- res[, c("test", "null", "level", "ELF", "measure", "value", "lo", "hi", "nELF", "nUnits", "verdict")]
-  res <- rbind(res, biasResultRows(bias), climateResultRows(climate), slopeSplitResultRows(slopeSplit), climatePooledResultRows(climatePooled))
+  res <- rbind(res, biasResultRows(bias), climateResultRows(climate), slopeSplitResultRows(slopeSplit), climatePooledResultRows(climatePooled), escapeResultRows(perELF[c("S8", "S9")], runs[c("S8", "S9")], nBoot, seed))
   rownames(res) <- NULL
   list(results = res, gates = gates, bias = bias, climate = climate, slopeSplit = slopeSplit, climatePooled = climatePooled, perELF = perELF, flagged = flagged)
 }

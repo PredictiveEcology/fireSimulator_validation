@@ -87,11 +87,12 @@ aucOf <- function(p, o) {
 #' Per scored year: the Brier score of the model's per-cell burn probability (the share of runs in which the cell burned) against the cells observed burned, over the scored cells (the ELF's burnable
 #' core, the area the other tests count in). Skill is `1 - sum(lossModel) / sum(lossNull)`. N1: the cell's burn frequency over the OTHER years of the record (the scored year is left out), as a probability.
 #' The AUC of the model's probability is reported per year (`cal$auc`; NA in a year with no observed burn). Each run alone, as a 0/1 map, gives `runs`.
+#' Not scored for an in-sample run (`elf$inSample`, see [scoreS8()]): its fires start where the observed ones did, so the map says nothing of where the model puts fire.
 #' @param elf ELF input list with `location$burn` (see the top of this file).
-#' @return `NULL` without `location$burn`, else `list(scores, runs, cal)`: `scores` has `year, null` ("N1"), `lossModel, lossNull`; `runs` has `year, run, lossModel`; `cal` has `year, auc`.
+#' @return `NULL` without `location$burn` or for an in-sample run, else `list(scores, runs, cal)`: `scores` has `year, null` ("N1"), `lossModel, lossNull`; `runs` has `year, run, lossModel`; `cal` has `year, auc`.
 scoreS7 <- function(elf) {
   b <- elf$location$burn
-  if (is.null(b)) return(NULL)
+  if (is.null(b) || isTRUE(elf$inSample)) return(NULL)
   N <- b$nCells; nRuns <- b$nRuns; yrs <- intersect(scoredYears(elf), as.integer(names(b$sim)))
   tot <- tabulate(unlist(b$obs, use.names = FALSE), N); nYr <- length(b$obs)
   out <- lapply(yrs, function(y) {
