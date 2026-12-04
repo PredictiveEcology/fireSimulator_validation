@@ -3,7 +3,7 @@
 ## S8 asks how big each seeded fire gets, S9 what shape it takes. Nothing here knows a simulator: the adapter (readFireSenseHindcast.R) builds the plain tables below.
 ## An ELF input carries `inSample = TRUE` and, in `location`, `burn$grid` and `burn$gridCell` (the grid and the grid cell of each scored cell 1..nCells; see the top of spatialTests.R) and
 ##   seeded: `fires` (`data.frame(year, start, obsHa)`: one row per observed escape that the run seeded, `start` its start as a grid cell, `obsHa` the observed size of the whole fire),
-##           `sizes` (`data.frame(year, run, start, ha)`: the final size of the fire that grew from each seeded start, in every run),
+##           `sizes` (`data.frame(year, run, start, ha)`: the final size of the fire that grew from each seeded start, in every run; the fireSense reader adds `fire`, the fire's burn ID in its run),
 ##           `obsCells` (`data.frame(year, start, cell)`: the scored cells the observed fire burned).
 
 ## Squared distance of each cell of `xy` (list x, y) to `centre` (c(x, y))
@@ -104,4 +104,43 @@ escapePageRows <- function(results) {
   pageRowsOf(results, c("S8", "S9"), function(label, z)
     list(elf = label, rho = resultCell(z, "S8", "rho"), size = resultCell(z, "S8", "log2ratio"), n8 = n(z, "S8"), diff = resultCell(z, "S9", "aucDiff"), auc = resultCell(z, "S9", "auc"),
          dist = resultCell(z, "S9", "aucDist"), inside = resultCell(z, "S9", "shareInside"), n9 = n(z, "S9")))
+}
+
+#' The seeded fires as maps: each observed fire and the runs' fires grown from its start
+#'
+#' For other scores of the same fires (e.g. a fractions skill score): per seeded observed escape, the cells S8 and S9 score, as GeoTIFFs on the hindcast grid, cropped to the observed and
+#' simulated fire plus `margin` cells. A cell is 1 where the fire burned it, 0 where it is a scored cell (the ELF's burnable core) that did not burn, and NA where it is not scored (not burnable,
+#' or outside the core), as in S9. `observed.tif` has one layer; `predicted.tif` one per run, named `set<paramSet>_rep<rep>`, holding only the fire that grew from this start in that run
+#' (its burn ID), not the other fires of the year. Files go to `<dir>/<ELF>/<year>_<start>/`, with `<dir>/<ELF>/fires.csv` (`fireId`, `year`, `start`: the start cell of the grid, `obsHa`:
+#' the observed size of the whole fire on burnable cells, as S8, `obsCells`: its scored cells, as in `observed.tif`).
+#' @param elf ELF input list with `location$seeded` (with `fire` in `sizes`) and `location$burn` (with `runIds`, `fire` in `sim` and `crs` in `grid`), as [readFireSenseHindcast()] builds it.
+#' @param dir Folder. @param margin Cells around the fires. @return The `fires.csv` table, invisibly; `NULL` for an ELF without them.
+writeSeededFires <- function(elf, dir, margin = 10L) {
+  sd <- elf$location$seeded; b <- elf$location$burn
+  if (is.null(sd) || is.null(b$runIds) || !"fire" %in% names(sd$sizes)) return(invisible(NULL))
+  g <- b$grid; resX <- (g$xmax - g$xmin) / g$ncol; resY <- (g$ymax - g$ymin) / g$nrow
+  scored <- rep(NA_integer_, g$nrow * g$ncol); scored[b$gridCell] <- 0L
+  bands <- paste0("set", b$runIds %/% 1000L, "_rep", b$runIds %% 1000L)
+  out <- file.path(dir, elf$elf); dir.create(out, recursive = TRUE, showWarnings = FALSE)
+  rows <- lapply(seq_len(nrow(sd$fires)), function(i) {
+    y <- sd$fires$year[i]; st <- sd$fires$start[i]; s <- b$sim[[as.character(y)]]
+    obs <- b$gridCell[sd$obsCells$cell[sd$obsCells$year == y & sd$obsCells$start == st]]
+    if (!length(obs) || is.null(s)) return(NULL)
+    z <- sd$sizes[sd$sizes$year == y & sd$sizes$start == st, , drop = FALSE]
+    sim <- lapply(seq_len(b$nRuns), function(r) b$gridCell[s$cell[s$run == r & s$fire %in% z$fire[z$run == b$runIds[r]]]])
+    all <- c(obs, unlist(sim)); rr <- (all - 1L) %/% g$ncol + 1L; cc <- (all - 1L) %% g$ncol + 1L
+    r0 <- max(1L, min(rr) - margin); r1 <- min(g$nrow, max(rr) + margin); c0 <- max(1L, min(cc) - margin); c1 <- min(g$ncol, max(cc) + margin)
+    win <- as.vector(t(outer((r0:r1 - 1L) * g$ncol, c0:c1, `+`)))                   # the window's cells, row by row, as terra orders them
+    layer <- function(cells) { v <- scored[win]; v[match(cells, win)] <- 1L; v }
+    r <- terra::rast(nrows = r1 - r0 + 1L, ncols = c1 - c0 + 1L, nlyrs = 1L, crs = g$crs,
+                     extent = terra::ext(g$xmin + (c0 - 1L) * resX, g$xmin + c1 * resX, g$ymax - r1 * resY, g$ymax - (r0 - 1L) * resY))
+    id <- paste0(y, "_", st); d <- file.path(out, id); dir.create(d, showWarnings = FALSE)
+    wr <- function(x, nm, f) { names(x) <- nm; terra::writeRaster(x, file.path(d, f), datatype = "INT1U", gdal = "COMPRESS=DEFLATE", overwrite = TRUE) }
+    wr(terra::setValues(r, layer(obs)), "observed", "observed.tif")
+    wr(terra::rast(lapply(sim, function(cl) terra::setValues(r, layer(cl)))), bands, "predicted.tif")
+    data.frame(fireId = id, year = y, start = st, obsHa = sd$fires$obsHa[i], obsCells = length(obs))
+  })
+  fires <- do.call(rbind, rows)
+  utils::write.csv(fires, file.path(out, "fires.csv"), row.names = FALSE)
+  invisible(fires)
 }
