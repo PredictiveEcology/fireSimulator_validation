@@ -181,3 +181,20 @@ test_that("observedRecord counts the fires that start in the core at their whole
   big <- observedRecord(core, flammable, "nfdb", "nbac", years = 2000L, escapeSizeHa = 600)   # escapeSizeHa is the parameter, not a constant
   expect_equal(big$counts$escapes, 0); expect_equal(big$escapeSizeHa, 600)
 })
+
+test_that("readHindcastLocation: burn$grid is the burn maps' grid (core), not the coarser ignition maps' grid", {
+  root <- withr::local_tempdir(); d <- file.path(root, "9.9", 1986, 1); dir.create(d, recursive = TRUE)
+  core <- terra::rast(nrows = 8, ncols = 8, xmin = 0, xmax = 800, ymin = 0, ymax = 800, crs = "EPSG:3978", vals = 1)
+  core[c(1, 2)] <- NA                                                         # two cells not burnable
+  ign <- terra::rast(nrows = 2, ncols = 2, xmin = 0, xmax = 800, ymin = 0, ymax = 800, crs = "EPSG:3978", vals = 0.25)   # 4x coarser, as the real hindcasts
+  terra::writeRaster(ign, file.path(d, "hindcast_ignitionProb_rep01.tif"))
+  burned <- c(20L, 21L, 60L)
+  b <- terra::setValues(core, NA); b[burned] <- 1L
+  terra::writeRaster(b, file.path(d, "hindcast_burnID_rep01.tif"), datatype = "INT2U")
+  write.csv(data.frame(rep = 1L, paramSet = 1L, year = 1986L, time = 1986), file.path(d, "hindcast_reps.csv"), row.names = FALSE)
+  loc <- readHindcastLocation(list(polys = list(), points = list()), root, "9.9", 1986L, 1L, core)
+  expect_equal(loc$burn$grid[c("nrow", "ncol")], list(nrow = 8, ncol = 8)); expect_equal(loc$ign$grid[c("nrow", "ncol")], list(nrow = 2, ncol = 2))
+  cells <- loc$burn$gridCell[loc$burn$sim[["1986"]]$cell]
+  expect_equal(sort(cells), burned)
+  xy <- gridXY(loc$burn$grid, cells); expect_equal(cbind(xy$x, xy$y), unname(terra::xyFromCell(core, cells)))   # S9's circle is placed with these coordinates
+})
