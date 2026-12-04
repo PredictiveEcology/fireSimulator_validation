@@ -1,25 +1,5 @@
 ## S8 (size given escape), S9 (shape given escape) and the S7 switch-off for in-sample runs. Synthetic ELFs with a known truth.
 
-## A 40 x 40 grid of 1 km cells, every cell scored. `nFires` observed escapes (one per year), each a blob of `n` cells around its start; the model's runs are
-## `perfect` (the observed blob), `shuffled` (the observed blob's cells moved to random places, sizes kept) or `random` (every cell burns with probability 0.3 in every run).
-seedToy <- function(model = c("perfect", "shuffled", "random"), nFires = 39L, nRuns = 20L, seed = 1, inSample = TRUE) {
-  model <- match.arg(model); set.seed(seed)
-  grid <- list(nrow = 40L, ncol = 40L, xmin = 0, xmax = 40000, ymin = 0, ymax = 40000); n <- 1600L
-  xy <- gridXY(grid, seq_len(n)); years <- 1986L:2024L
-  fires <- data.frame(year = years[seq_len(nFires)], start = sample.int(n, nFires, TRUE), nObs = sample(10:40, nFires, TRUE))
-  blob <- Map(function(s, k) circleCells(xy, c(xy$x[s], xy$y[s]), k), fires$start, fires$nObs)
-  fires$obsHa <- fires$nObs * 100
-  sizeOf <- if (model == "shuffled") sample(fires$obsHa) else fires$obsHa            # a model that sizes fires at random
-  sizes <- do.call(rbind, lapply(seq_len(nRuns), function(r) data.frame(year = fires$year, run = r, start = fires$start, ha = sizeOf)))
-  sim <- lapply(stats::setNames(fires$year, fires$year), function(y) { i <- match(y, fires$year); do.call(rbind, lapply(seq_len(nRuns), function(r) {
-    k <- switch(model, perfect = blob[[i]], shuffled = sample.int(n, fires$nObs[i]), random = which(stats::runif(n) < 0.3)); data.frame(cell = k, run = rep(r, length(k))) })) })
-  obs <- lapply(stats::setNames(fires$year, fires$year), function(y) blob[[match(y, fires$year)]])
-  list(elf = paste0("seed-", model), inSample = inSample, simYears = data.frame(year = rep(fires$year, each = nRuns), run = rep(seq_len(nRuns), nFires)),
-       location = list(burn = list(nCells = n, nRuns = nRuns, obs = obs, sim = sim, grid = grid, gridCell = seq_len(n)),
-                       seeded = list(fires = fires[, c("year", "start", "obsHa")], sizes = sizes,
-                                     obsCells = do.call(rbind, Map(function(y, s, b) data.frame(year = y, start = s, cell = b), fires$year, fires$start, blob)))))
-}
-
 test_that("S8: a perfect size model has rho 1 and log ratio 0; a model that sizes fires at random has rho near 0", {
   p <- scoreS8(seedToy("perfect", seed = 2))
   expect_equal(rankCor(p$scores$obsHa, p$scores$simMedian), 1); expect_equal(stats::median(p$scores$log2ratio), 0)
@@ -147,4 +127,31 @@ test_that("the page has the `Given an escape` table only when S8 and S9 rows exi
   page <- function(res) { f <- tempfile(fileext = ".html"); buildValidationPage(elfs, r$gates, f, testthat::test_path("..", "..", "pageTemplate.html"), minHa = toyMinHa, dpi = 30, results = res); paste(readLines(f, warn = FALSE), collapse = "\n") }
   expect_match(page(r$results), 'const ESCAPE = [{"elf":"all: pooled"', fixed = TRUE)
   expect_match(page(r$results[!r$results$test %in% c("S8", "S9"), ]), "const ESCAPE = [];", fixed = TRUE)
+})
+
+test_that("writeSeededFires: one observed and one predicted GeoTIFF per seeded fire; only the fire grown from the start, NA off the scored cells", {
+  grid <- list(nrow = 20L, ncol = 20L, xmin = 0, xmax = 2000, ymin = 0, ymax = 2000, crs = terra::crs("EPSG:3978"))
+  gridCell <- setdiff(seq_len(400L), c(42L, 43L))                           # two cells not scored (a lake)
+  sc <- function(cells) match(cells, gridCell)                              # grid cell -> scored cell
+  obsGrid <- c(41L, 44L, 61L, 62L); st <- 61L
+  e <- list(elf = "9.9", inSample = TRUE, location = list(
+    burn = list(nCells = length(gridCell), nRuns = 2L, runIds = c(1003L, 2004L), grid = grid, gridCell = gridCell,
+                sim = list(`1986` = data.frame(cell = sc(c(61L, 81L, 300L, 61L, 62L)), run = c(1L, 1L, 1L, 2L, 2L), fire = c(1L, 1L, 2L, 2L, 2L)))),
+    seeded = list(fires = data.frame(year = 1986L, start = st, obsHa = 7),
+                  sizes = data.frame(year = 1986L, run = c(1003L, 2004L), start = st, ha = c(2, 2), fire = c(1L, 2L)),   # in run 2 the fire from this start is fire 2
+                  obsCells = data.frame(year = 1986L, start = st, cell = sc(obsGrid)))))
+  dir <- withr::local_tempdir()
+  f <- writeSeededFires(e, dir, margin = 1L)
+  expect_equal(f, data.frame(fireId = "1986_61", year = 1986L, start = 61L, obsHa = 7, obsCells = 4L))
+  expect_equal(read.csv(file.path(dir, "9.9", "fires.csv"))$fireId, "1986_61")
+  o <- terra::rast(file.path(dir, "9.9", "1986_61", "observed.tif")); p <- terra::rast(file.path(dir, "9.9", "1986_61", "predicted.tif"))
+  expect_equal(names(p), c("set1_rep3", "set2_rep4")); expect_true(terra::compareGeom(o, p)); expect_equal(terra::crs(o), grid$crs)
+  ## in grid coordinates: cell 41 is row 3, col 1; the window is rows 2-6 (cell 300, row 15, is the other fire of run 1, left out), cols 1-5
+  at <- function(r, cells) terra::extract(r, cbind((((cells - 1L) %% 20L) + 0.5) * 100, 2000 - ((cells - 1L) %/% 20L + 0.5) * 100))
+  expect_equal(at(o, c(41L, 44L, 61L, 62L, 63L))[, 1], c(1, 1, 1, 1, 0))
+  expect_true(all(is.na(at(o, c(42L, 43L))[, 1])))                         # not scored: NA, not 0
+  expect_equal(at(p, c(61L, 81L, 62L))$set1_rep3, c(1, 1, 0)); expect_equal(at(p, c(61L, 81L, 62L))$set2_rep4, c(1, 0, 1))
+  expect_equal(terra::nrow(o), 5L); expect_equal(terra::ncol(o), 5L)        # rows 2-6, cols 1-5: the fires plus one cell
+  e$location$burn$runIds <- NULL
+  expect_null(writeSeededFires(e, dir))                                     # no run ids: the fires cannot be tied to their runs
 })

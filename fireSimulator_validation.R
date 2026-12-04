@@ -48,9 +48,10 @@ defineModule(sim, list(
                     cacheKey = FALSE), # as hindcastPath
     defineParameter("hindcastYears", "integer", 1986:2024, NA, NA, "Scored years; an ELF is scored only when every one is finished."),
     defineParameter("hindcastSets", "integer", 1L, NA, NA, "Hindcast parameter sets (<set> folders) read."),
-    defineParameter("bySet", "logical", FALSE, NA, NA,
+    defineParameter("bySet", "logical", NA, NA, NA,
                     paste("Also score each parameter set of each ELF on its own (the `paramSet` column of hindcast_reps.csv and hindcast_sizes.csv, else the set folder):",
-                          "gate ratios with single-run 2.5-97.5% ranges, annual-area skill and gate results, one row per set, written to wave1_bySet.csv.")),
+                          "gate ratios with single-run 2.5-97.5% ranges, annual-area skill, gate results and, in-sample, S8 and S9, one row per set, written to wave1_bySet.csv.",
+                          "NA: when some ELF's runs are of more than one set.")),
     defineParameter("mode", "character", "score", NA, NA,
                     paste("'score': score the hindcast (the default). 'weights': tune objective weights from `weightsTerms`, `weightsBySet` and `weightsGrid` (`tuneWeights()`):",
                           "no hindcast is read; the tables `weights_report.csv` (the held-out ELFs' rows: the result), `weights_tuning.csv` (tune ELFs, labelled) and `weights_losses.csv` go to outputPath.",
@@ -110,7 +111,7 @@ defineModule(sim, list(
     createsOutput("anovaResults", "list", "Mode 'anova': `terms` (per metric and term: df, pctSS, dropOnePctSS, F, p, note), `cells` and `long`, from computeAnova(); the first two are also written to <outputPath>/anova_terms.csv and anova_cells.csv."),
     createsOutput("weightsResults", "list", "Mode 'weights': `report`, `tuning` and `losses`, from tuneWeights(); also written to <outputPath>/weights_report.csv, weights_tuning.csv and weights_losses.csv."),
     createsOutput("bySetResults", "data.frame", "Mode 'score' with bySet: scoreBySet() of every ELF, written to <outputPath>/wave1_bySet.csv. NULL otherwise."),
-    createsOutput("validationResults", "list", "runWave1() result: results, gates, bias, climate, slopeSplit, perELF, flagged. Also saved to <outputPath>/wave1.rds, its results table to wave1_results.csv, and the page to validation.html.")
+    createsOutput("validationResults", "list", "runWave1() result: results, gates, bias, climate, slopeSplit, perELF, flagged. Also saved to <outputPath>/wave1.rds, its results table to wave1_results.csv, and the page to validation.html; in-sample ELFs also get their seeded fires as maps in <outputPath>/seededFires (writeSeededFires()).")
   )
 ))
 
@@ -161,7 +162,8 @@ doEvent.fireSimulator_validation <- function(sim, eventTime, eventType) {
                                           reportELFs = orNULL(p$weightsReportELFs), leaveOneOut = p$weightsLeaveOneOut, loss = p$weightsLoss)
       } else {
         sim$validationResults <- runWave1(sim$validationELFs, minHa = scoredMinHa(p), nBoot = p$nBoot, nNull = p$nNull, nPerm = p$nPerm, seed = p$seed)
-        sim$bySetResults <- if (p$bySet) do.call(rbind, lapply(sim$validationELFs, scoreBySet, nBoot = p$nBoot, seed = p$seed))
+        bySet <- if (is.na(p$bySet)) any(vapply(sim$validationELFs, function(e) length(unique(e$simYears$paramSet)) > 1L, TRUE)) else p$bySet
+        sim$bySetResults <- if (bySet) do.call(rbind, lapply(sim$validationELFs, scoreBySet, nBoot = p$nBoot, seed = p$seed))
       }
       params(sim)$fireSimulator_validation$.neverCache <- union(p$.neverCache, "writeOutputs")   # a user's `.neverCache` replaces the default; writeOutputs is never cached
       sim <- scheduleEvent(sim, start(sim), "fireSimulator_validation", "writeOutputs", eventPriority = 6)
@@ -187,7 +189,8 @@ doEvent.fireSimulator_validation <- function(sim, eventTime, eventType) {
       out <- outputPath(sim); dir.create(out, recursive = TRUE, showWarnings = FALSE)
       saveRDS(sim$validationResults, file.path(out, "wave1.rds"))
       utils::write.csv(sim$validationResults$results, file.path(out, "wave1_results.csv"), row.names = FALSE)
-      if (P(sim)$bySet) utils::write.csv(sim$bySetResults, file.path(out, "wave1_bySet.csv"), row.names = FALSE)
+      if (!is.null(sim$bySetResults)) utils::write.csv(sim$bySetResults, file.path(out, "wave1_bySet.csv"), row.names = FALSE)
+      for (e in sim$validationELFs) writeSeededFires(e, file.path(out, "seededFires"))      # in-sample ELFs only: the fires S8 and S9 score, as maps
       buildValidationPage(sim$validationELFs, sim$validationResults$gates, file.path(out, "validation.html"),
                           template = file.path(modulePath(sim), currentModule(sim), "pageTemplate.html"),
                           title = P(sim)$pageTitle, subtitle = P(sim)$pageSubtitle, label = P(sim)$simLabel,

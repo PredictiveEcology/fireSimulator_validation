@@ -53,3 +53,23 @@ runModule <- function(root, params, inputPath = root, .env = parent.frame()) {
 }
 ## the cache entries (one per cached event run) in <root>/cache
 nCached <- function(root) length(unique(reproducible::showCache(file.path(root, "cache"), verbose = -1)$cacheId))
+
+## A 40 x 40 grid of 1 km cells, every cell scored. `nFires` observed escapes (one per year), each a blob of `n` cells around its start; the model's runs are
+## `perfect` (the observed blob), `shuffled` (the observed blob's cells moved to random places, sizes kept) or `random` (every cell burns with probability 0.3 in every run).
+seedToy <- function(model = c("perfect", "shuffled", "random"), nFires = 39L, nRuns = 20L, seed = 1, inSample = TRUE) {
+  model <- match.arg(model); set.seed(seed)
+  grid <- list(nrow = 40L, ncol = 40L, xmin = 0, xmax = 40000, ymin = 0, ymax = 40000); n <- 1600L
+  xy <- gridXY(grid, seq_len(n)); years <- 1986L:2024L
+  fires <- data.frame(year = years[seq_len(nFires)], start = sample.int(n, nFires, TRUE), nObs = sample(10:40, nFires, TRUE))
+  blob <- Map(function(s, k) circleCells(xy, c(xy$x[s], xy$y[s]), k), fires$start, fires$nObs)
+  fires$obsHa <- fires$nObs * 100
+  sizeOf <- if (model == "shuffled") sample(fires$obsHa) else fires$obsHa            # a model that sizes fires at random
+  sizes <- do.call(rbind, lapply(seq_len(nRuns), function(r) data.frame(year = fires$year, run = r, start = fires$start, ha = sizeOf)))
+  sim <- lapply(stats::setNames(fires$year, fires$year), function(y) { i <- match(y, fires$year); do.call(rbind, lapply(seq_len(nRuns), function(r) {
+    k <- switch(model, perfect = blob[[i]], shuffled = sample.int(n, fires$nObs[i]), random = which(stats::runif(n) < 0.3)); data.frame(cell = k, run = rep(r, length(k))) })) })
+  obs <- lapply(stats::setNames(fires$year, fires$year), function(y) blob[[match(y, fires$year)]])
+  list(elf = paste0("seed-", model), inSample = inSample, simYears = data.frame(year = rep(fires$year, each = nRuns), run = rep(seq_len(nRuns), nFires)),
+       location = list(burn = list(nCells = n, nRuns = nRuns, obs = obs, sim = sim, grid = grid, gridCell = seq_len(n)),
+                       seeded = list(fires = fires[, c("year", "start", "obsHa")], sizes = sizes,
+                                     obsCells = do.call(rbind, Map(function(y, s, b) data.frame(year = y, start = s, cell = b), fires$year, fires$start, blob)))))
+}

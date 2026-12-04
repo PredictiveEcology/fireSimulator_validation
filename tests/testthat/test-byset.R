@@ -57,3 +57,46 @@ test_that("scoreBySet: one row per paramSet x ELF, medians with single-run range
   expect_equal(out$area_ratio[1], gateG2(e$simYears[e$simYears$paramSet == 1, ], e$obsYears, nBoot = 20)$value)   # the module's own gate, on that set's runs
   expect_equal(out$nRuns, c(3L, 3L))
 })
+
+## An in-sample ELF with two sets of 2 runs: set 1 sizes and shapes the fires as observed, set 2 is seedToy's "random" model (test-escapes.R)
+twoSetSeeded <- function() {
+  e <- toyElf(nRuns = 4L, perfect = TRUE)
+  setOf <- function(run) ifelse(run <= 2L, 1L, 2L); idOf <- function(run) setOf(run) * 1000L + (run - 1L) %% 2L + 1L
+  e$simYears$paramSet <- setOf(e$simYears$run); e$simYears$run <- idOf(e$simYears$run)
+  e$simSizes$paramSet <- setOf(e$simSizes$run); e$simSizes$run <- idOf(e$simSizes$run)
+  p <- seedToy("perfect", nRuns = 2L, seed = 2); r <- seedToy("random", nRuns = 2L, seed = 2)     # same seed: the same observed fires
+  r$location$seeded$sizes$ha <- r$location$seeded$sizes$ha * stats::runif(nrow(r$location$seeded$sizes), 0.1, 10)
+  loc <- p$location
+  loc$seeded$sizes <- rbind(transform(p$location$seeded$sizes, run = 1000L + run), transform(r$location$seeded$sizes, run = 2000L + run))
+  loc$burn$sim <- Map(function(a, b) rbind(a, transform(b, run = run + 2L)), p$location$burn$sim, r$location$burn$sim)
+  loc$burn$nRuns <- 4L; loc$burn$runIds <- c(1001L, 1002L, 2001L, 2002L)
+  e$location <- loc; e$inSample <- TRUE
+  e
+}
+
+test_that("elfOfSet keeps the set's seeded sizes and burns, and numbers the burn runs 1..n", {
+  e <- twoSetSeeded(); s2 <- elfOfSet(e, 2L)
+  expect_equal(sort(unique(s2$location$seeded$sizes$run)), c(2001L, 2002L))
+  expect_equal(s2$location$burn$nRuns, 2L); expect_equal(s2$location$burn$runIds, c(2001L, 2002L))
+  expect_equal(sort(unique(unlist(lapply(s2$location$burn$sim, `[[`, "run")))), 1:2)
+  expect_equal(nrow(s2$location$burn$sim[[1]]), sum(e$location$burn$sim[[1]]$run > 2L))
+  e$location$burn$runIds <- NULL
+  expect_null(elfOfSet(e, 1L)$location$burn)                     # burns that cannot be split by set are dropped, not scored as the set's
+})
+
+test_that("scoreBySet scores S8 and S9 per set for an in-sample ELF: the set that sizes and shapes fires as observed ranks first", {
+  out <- scoreBySet(twoSetSeeded(), nBoot = 20)
+  expect_true(all(c("S8_rho", "S8_rho_runLo", "S8_rho_runHi", "S8_log2ratio", "S8_nFires", "S9_aucDiff", "S9_auc", "S9_aucDiff_runLo") %in% names(out)))
+  expect_equal(out$S8_rho[1], 1); expect_equal(out$S8_log2ratio[1], 0)
+  expect_lt(out$S8_rho[2], 0.9)
+  expect_gt(out$S9_aucDiff[1], out$S9_aucDiff[2])
+  expect_equal(out$S9_auc[1], escapeStats$S9$auc(scoreS9(elfOfSet(twoSetSeeded(), 1L))$scores))   # the module's own S9, on that set's runs
+  expect_false("S8_rho" %in% names(scoreBySet({ e <- twoSetSeeded(); e$inSample <- FALSE; e }, nBoot = 20)))   # not in-sample: no S8, S9
+})
+
+test_that("burnRunIds: each burn map's run is paramSet x 1000 + rep of the hindcast_reps.csv beside it", {
+  d <- file.path(withr::local_tempdir(), "1"); dir.create(d)
+  write.csv(data.frame(rep = 1:4, paramSet = c(1L, 2L, 1L, 2L), time = 1986 + (0:3) / 1000), file.path(d, "hindcast_reps.csv"), row.names = FALSE)
+  expect_equal(burnRunIds(file.path(d, sprintf("hindcast_burnID_rep%02d.tif", c(1, 2, 4)))), c(1001, 2002, 2004))
+  expect_error(burnRunIds(file.path(d, "hindcast_burnID_rep09.tif")), "no rep")
+})
