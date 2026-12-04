@@ -10,9 +10,6 @@ residualResponses <- c(area = "annual area burned", areaOffset = "annual area bu
 ## the covariates of an ELF: `covariates`, else the single `covariate` (named "covariate"), else NULL
 covariatesOf <- function(elf) if (!is.null(elf$covariates)) elf$covariates else if (!is.null(elf$covariate)) list(covariate = elf$covariate)
 
-## log(sim / obs) with an offset added to both (0: none); NA where it is not finite (a quantity of 0 without offset)
-logRatio <- function(sim, obs, offset = 0) { r <- log((sim + offset) / (obs + offset)); r[!is.finite(r)] <- NA_real_; r }
-
 ## The climate variable the spread fit uses (the first of `elf$fit$params` that is a climate term, plain or `_yr`/`_dev`/`_curve`); NA without a fit
 ownClimate <- function(elf) {
   p <- elf$fit$params
@@ -41,7 +38,7 @@ residualYears <- function(elf, minHa, minReps = 10L) {
     at(apply(run, 1, function(x) if (sum(!is.na(x)) >= minReps) stats::median(x, na.rm = TRUE) else NA_real_), rownames(run))
   }
   obsSize <- function(f) if (NROW(os)) at(tapply(os$ha, os$year, f), sort(unique(os$year))) else rep(NA_real_, length(yrs))
-  d <- data.frame(ELF = elf$elf, year = yrs, obsArea = obsBy(elf, "area50", yrs), simArea = at(tapply(elf$simYears$area50, elf$simYears$year, stats::median), sort(unique(elf$simYears$year))),
+  d <- data.frame(ELF = elf$elf, year = yrs, obsArea = obsBy(elf, "area50", yrs), simArea = medianAreaBy(elf, yrs),
                   obsMeanSize = obsSize(mean), simMeanSize = simSize(mean), obsMedianSize = obsSize(stats::median), simMedianSize = simSize(stats::median))
   d$r_area <- logRatio(d$simArea, d$obsArea)
   d$r_areaOffset <- logRatio(d$simArea, d$obsArea, offset = minHa)
@@ -53,17 +50,6 @@ residualYears <- function(elf, minHa, minReps = 10L) {
   d$z_own <- if (!is.na(own) && !is.null(d[[paste0("z_", own)]])) d[[paste0("z_", own)]] else NA_real_
   attr(d, "own") <- own
   d
-}
-
-## the slope of `y` on `z` (and its standard error and the n of years), with `z2` also in the model when given; NA with fewer than `minN` finite years or a constant covariate
-olsSlope <- function(y, z, z2 = NULL, minN = 8L) {
-  d <- data.frame(y = y, z = z); if (!is.null(z2)) d$z2 <- z2
-  d <- d[stats::complete.cases(d) & is.finite(d$y), , drop = FALSE]
-  out <- c(slope = NA_real_, se = NA_real_, n = nrow(d))
-  if (nrow(d) < minN || any(vapply(d[-1], stats::sd, 0) == 0)) return(out)
-  f <- stats::coef(summary(stats::lm(if (is.null(z2)) y ~ z else y ~ z + z2, d)))
-  if ("z" %in% rownames(f)) out[c("slope", "se")] <- f["z", 1:2]
-  out
 }
 
 #' Slope of the residuals on each climate covariate, per ELF

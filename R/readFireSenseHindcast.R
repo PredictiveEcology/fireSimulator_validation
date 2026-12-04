@@ -316,11 +316,12 @@ readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath,
   starts <- readHindcastStarts(hindcastDir, elf, done, sets)
   if (is.na(inSample)) inSample <- hindcastInSample(starts, sim$simYears)
   if (inSample && !is.null(location) && !is.null(starts)) location$seeded <- readHindcastSeeded(starts, hindcastDir, elf, done, sets, hindcastFlammable(burnMap), location$burn$gridCell)
-  cmd <- readHindcastCovariate(covariateDir, elf, core)
+  covariates <- readHindcastCovariates(covariateDir, elf, core)
+  if (is.null(covariates$CMD)) readHindcastCovariate(covariateDir, elf, core)   # the fit's covariate: stops, naming the missing file
   fit <- if (is.null(ledgerFile)) list() else readLedgerRow(ledgerFile, elf)
   fit$fitAreaHa <- obs$fitAreaHa; fit$totalAreaHa <- obs$nbacAreaHa
   c(list(elf = elf), sim, obs[c("obsYears", "obsSizes", "escapeSizeHa", "fireCauses")], burnRate(core, obs$obsYears),
-    list(covariate = cmd, covariates = c(list(CMD = cmd), readHindcastCovariates(covariateDir, elf, core, setdiff(names(fireSenseUtils::climateCovRanges), "CMD"))), fit = fit, location = location, inSample = inSample))
+    list(covariate = covariates$CMD, covariates = covariates, fit = fit, location = location, inSample = inSample))
 }
 
 #' The files [readFireSenseHindcast()] reads for one ELF
