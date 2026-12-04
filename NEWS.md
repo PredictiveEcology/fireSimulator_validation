@@ -1,4 +1,4 @@
-# fireSimulator_validation 0.0.0.9031
+# fireSimulator_validation (development version)
 
 * Fix: S9 placed every fire's circle with the wrong grid. `readHindcastLocation()` stored the ignition maps' grid (960 m in the fireSense hindcasts) as `burn$grid`, but the burn cells are numbered on the burn maps' 240 m grid (`core`), so `gridXY()` put the cells and starts in the wrong places. `burn$grid` is now `gridOf(core)`. On ELF 14.3 (lp05 in-sample, 141 fires) the median AUC goes from 0.94 to 0.72, AUC minus the distance-only baseline from +0.28 to -0.08, and the share of a fire inside its circle from 0.42 to 0.93. Every S9 value scored before this fix is wrong. `writeSeededFires()` failed on the same grid ("no valid cells"). The cached ELF reads are rebuilt once.
 
