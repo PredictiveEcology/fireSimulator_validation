@@ -118,9 +118,9 @@ escapePageRows <- function(results) {
 writeSeededFires <- function(elf, dir, margin = 10L) {
   sd <- elf$location$seeded; b <- elf$location$burn
   if (is.null(sd) || is.null(b$runIds) || !"fire" %in% names(sd$sizes)) return(invisible(NULL))
-  g <- b$grid; resX <- (g$xmax - g$xmin) / g$ncol; resY <- (g$ymax - g$ymin) / g$nrow
-  scored <- rep(NA_integer_, g$nrow * g$ncol); scored[b$gridCell] <- 0L
-  bands <- paste0("set", b$runIds %/% 1000L, "_rep", b$runIds %% 1000L)
+  g <- b$grid; tmpl <- terra::rast(nrows = g$nrow, ncols = g$ncol, extent = terra::ext(g$xmin, g$xmax, g$ymin, g$ymax), crs = g$crs)
+  scored <- rep(NA_integer_, terra::ncell(tmpl)); scored[b$gridCell] <- 0L
+  bands <- with(hindcastRunParts(b$runIds), paste0("set", paramSet, "_rep", rep))
   out <- file.path(dir, elf$elf); dir.create(out, recursive = TRUE, showWarnings = FALSE)
   rows <- lapply(seq_len(nrow(sd$fires)), function(i) {
     y <- sd$fires$year[i]; st <- sd$fires$start[i]; s <- b$sim[[as.character(y)]]
@@ -128,12 +128,11 @@ writeSeededFires <- function(elf, dir, margin = 10L) {
     if (!length(obs) || is.null(s)) return(NULL)
     z <- sd$sizes[sd$sizes$year == y & sd$sizes$start == st, , drop = FALSE]
     sim <- lapply(seq_len(b$nRuns), function(r) b$gridCell[s$cell[s$run == r & s$fire %in% z$fire[z$run == b$runIds[r]]]])
-    all <- c(obs, unlist(sim)); rr <- (all - 1L) %/% g$ncol + 1L; cc <- (all - 1L) %% g$ncol + 1L
-    r0 <- max(1L, min(rr) - margin); r1 <- min(g$nrow, max(rr) + margin); c0 <- max(1L, min(cc) - margin); c1 <- min(g$ncol, max(cc) + margin)
-    win <- as.vector(t(outer((r0:r1 - 1L) * g$ncol, c0:c1, `+`)))                   # the window's cells, row by row, as terra orders them
+    all <- c(obs, unlist(sim)); rr <- range(terra::rowFromCell(tmpl, all)); cc <- range(terra::colFromCell(tmpl, all))
+    r <- terra::crop(tmpl, terra::ext(tmpl, cells = terra::cellFromRowColCombine(tmpl, c(max(1L, rr[1] - margin), min(g$nrow, rr[2] + margin)),
+                                                                                   c(max(1L, cc[1] - margin), min(g$ncol, cc[2] + margin)))))
+    win <- terra::cells(tmpl, terra::ext(r))                                        # the window's cells of the grid, in the order of r's values
     layer <- function(cells) { v <- scored[win]; v[match(cells, win)] <- 1L; v }
-    r <- terra::rast(nrows = r1 - r0 + 1L, ncols = c1 - c0 + 1L, nlyrs = 1L, crs = g$crs,
-                     extent = terra::ext(g$xmin + (c0 - 1L) * resX, g$xmin + c1 * resX, g$ymax - r1 * resY, g$ymax - (r0 - 1L) * resY))
     id <- paste0(y, "_", st); d <- file.path(out, id); dir.create(d, showWarnings = FALSE)
     wr <- function(x, nm, f) { names(x) <- nm; terra::writeRaster(x, file.path(d, f), datatype = "INT1U", gdal = "COMPRESS=DEFLATE", overwrite = TRUE) }
     wr(terra::setValues(r, layer(obs)), "observed", "observed.tif")

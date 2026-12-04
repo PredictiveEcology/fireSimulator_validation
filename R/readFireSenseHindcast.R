@@ -17,6 +17,8 @@ hindcastFinishedYears <- function(hindcastDir, elf, years = seq(1986L, 2021L, 5L
 ## The parameter set of the rows of a hindcast file (its `paramSet` column when it has one, else the set folder `s`) and the run (`set * 1000 + rep`)
 hindcastSet <- function(x, s) if ("paramSet" %in% names(x)) as.integer(x$paramSet) else rep(as.integer(s), NROW(x))
 hindcastRun <- function(x, s) hindcastSet(x, s) * 1000L + x$rep
+## The set and rep of runs numbered by hindcastRun()
+hindcastRunParts <- function(run) data.frame(paramSet = run %/% 1000L, rep = run %% 1000L)
 
 ## The reps and the fire sizes of one set folder `d`
 readHindcastSetFiles <- function(d) list(reps = fread0(file.path(d, "hindcast_reps.csv")), sizes = fread0(file.path(d, "hindcast_sizes.csv")))
@@ -182,11 +184,11 @@ readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
 }
 
 ## The run (as `run` of [readHindcastSim()]) of each `hindcast_burnID_rep<NN>.tif` of `files`: rep NN of the `hindcast_reps.csv` beside it
-burnRunIds <- function(files) vapply(files, function(f) {
-  r <- readHindcastSetFiles(dirname(f))$reps; i <- match(as.integer(sub("^hindcast_burnID_rep(\\d+)\\.tif$", "\\1", basename(f))), r$rep)
-  if (is.na(i)) stop(f, " has no rep in hindcast_reps.csv")
-  hindcastRun(r[i, , drop = FALSE], as.integer(basename(dirname(f))))
-}, 0, USE.NAMES = FALSE)
+burnRunIds <- function(files) unsplit(lapply(split(files, dirname(files)), function(f) {
+  r <- readHindcastSetFiles(dirname(f[1]))$reps; i <- match(as.integer(sub("^hindcast_burnID_rep(\\d+)\\.tif$", "\\1", basename(f))), r$rep)
+  if (anyNA(i)) stop(paste(f[is.na(i)], collapse = ", "), " has no rep in hindcast_reps.csv")
+  hindcastRun(r[i, , drop = FALSE], as.integer(basename(dirname(f[1]))))
+}), dirname(files))
 
 #' Where each simulated fire started
 #'
@@ -339,7 +341,7 @@ hindcastReadFiles <- function(elf, hindcastDir, inputsDir, covariateDir, ledgerF
 ## the inner functions readFireSenseHindcast() calls: Cache() sees the body of the function it is given, not of these
 readerCallees <- c("hindcastFinishedYears", "readHindcastSim", "hindcastBurnMap", "hindcastCore", "hindcastFlammable", "observedRecord",
                    "buildObservedRecord", "readHindcastObserved", "readLedgerRow", "burnRate", "readHindcastCovariate", "fread0",
-                   "readHindcastLocation", "ignitionYear", "hindcastSet", "hindcastRun", "gridOf", "toScoredIndex", "readHindcastSetFiles", "rasterizedValues", "readHindcastStarts", "hindcastInSample", "readHindcastSeeded", "burnRunIds")
+                   "readHindcastLocation", "ignitionYear", "hindcastSet", "hindcastRun", "gridOf", "toScoredIndex", "readHindcastSetFiles", "rasterizedValues", "readHindcastStarts", "hindcastInSample", "readHindcastSeeded", "burnRunIds", "hindcastRunParts")
 
 #' Read every finished ELF's hindcast, each read cached
 #'
