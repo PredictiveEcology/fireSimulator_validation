@@ -11,10 +11,13 @@ climateRef <- c(difference = 0, ratio = 1)[climateKind]; names(climateRef) <- na
 ## the scored years and the covariate standardised over them (`list(years, z)`), or NULL when the ELF has no usable covariate
 climateInputs <- function(elf) {
   years <- scoredYears(elf)
-  cv <- covariateOf(elf, years)
-  if (is.null(elf$covariate) || anyNA(cv) || length(years) < 3 || stats::sd(cv) == 0) return(NULL)
-  list(years = years, z = (cv - mean(cv)) / stats::sd(cv))
+  z <- zScore(covariateOf(elf, years))
+  if (is.null(elf$covariate) || anyNA(z)) return(NULL)
+  list(years = years, z = z)
 }
+
+## `v` standardised over its years (mean 0, SD 1); all NA with a missing value, fewer than 3 years or a constant
+zScore <- function(v) if (anyNA(v) || length(v) < 3 || stats::sd(v) == 0) rep(NA_real_, length(v)) else (v - mean(v)) / stats::sd(v)
 
 ## the slope of `y` (a log value; years with a non-finite value are left out) on `z`: NA with fewer than 3 years
 logSlope <- function(y, z) { k <- is.finite(y); if (sum(k) < 3) NA_real_ else unname(stats::coef(stats::lm(y[k] ~ z[k]))[2]) }

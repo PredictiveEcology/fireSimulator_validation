@@ -15,7 +15,7 @@ defineModule(sim, list(
   documentation = list("README.md"),
   reqdPkgs = list("data.table", "reproducible", "MASS", "withr", "ggplot2", "patchwork", "scales", "jsonlite", "terra",
                   "PredictiveEcology/SpaDES.core@development (>= 3.2.1.9047)", # 9037: reads `.neverCache`; 9047: defineParameter(cacheKey = FALSE)
-                  "FOR-CAST/fireregimetools@main (>= 0.1.0.9001)", "PredictiveEcology/fireSenseUtils@development (>= 0.2.3.9158)"),
+                  "FOR-CAST/fireregimetools@main (>= 0.1.0.9001)", "PredictiveEcology/fireSenseUtils@development (>= 0.2.3.9196)"),
   parameters = bindrows(
     defineParameter("nBoot", "integer", 999L, 1L, NA, "Bootstrap resamples of ELFs and years for the pooled verdicts."),
     defineParameter("nNull", "integer", 199L, 1L, NA, "Draws per year of the Anderson-Darling null."),
@@ -110,7 +110,7 @@ defineModule(sim, list(
     createsOutput("anovaResults", "list", "Mode 'anova': `terms` (per metric and term: df, pctSS, dropOnePctSS, F, p, note), `cells` and `long`, from computeAnova(); the first two are also written to <outputPath>/anova_terms.csv and anova_cells.csv."),
     createsOutput("weightsResults", "list", "Mode 'weights': `report`, `tuning` and `losses`, from tuneWeights(); also written to <outputPath>/weights_report.csv, weights_tuning.csv and weights_losses.csv."),
     createsOutput("bySetResults", "data.frame", "Mode 'score' with bySet: scoreBySet() of every ELF, written to <outputPath>/wave1_bySet.csv. NULL otherwise."),
-    createsOutput("validationResults", "list", "runWave1() result: results, gates, bias, climate, slopeSplit, perELF, flagged. Also saved to <outputPath>/wave1.rds, its results table to wave1_results.csv, and the page to validation.html.")
+    createsOutput("validationResults", "list", "runWave1() result: results, gates, bias, climate, slopeSplit, perELF, flagged. Also saved to <outputPath>/wave1.rds, its results table to wave1_results.csv, and the page to validation.html; `residualClimate` also to residualClimate_years.csv, _slopes.csv, _pooled.csv and _spreadSD.csv.")
   )
 ))
 
@@ -187,6 +187,7 @@ doEvent.fireSimulator_validation <- function(sim, eventTime, eventType) {
       out <- outputPath(sim); dir.create(out, recursive = TRUE, showWarnings = FALSE)
       saveRDS(sim$validationResults, file.path(out, "wave1.rds"))
       utils::write.csv(sim$validationResults$results, file.path(out, "wave1_results.csv"), row.names = FALSE)
+      writeResidualClimate(sim$validationResults$residualClimate, out)
       if (P(sim)$bySet) utils::write.csv(sim$bySetResults, file.path(out, "wave1_bySet.csv"), row.names = FALSE)
       buildValidationPage(sim$validationELFs, sim$validationResults$gates, file.path(out, "validation.html"),
                           template = file.path(modulePath(sim), currentModule(sim), "pageTemplate.html"),

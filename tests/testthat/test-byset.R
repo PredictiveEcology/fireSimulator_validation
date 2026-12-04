@@ -26,6 +26,14 @@ test_that("readHindcastCovariate finds the climate in one shared folder per ELF 
   expect_equal(readHindcastCovariate(root, "9.9", terra::setValues(g, 1))$value, c(5, 7))
 })
 
+test_that("readHindcastCovariates reads every annual climate variable the hindcast has and leaves the others out", {
+  root <- withr::local_tempdir()
+  g <- writeToyClimate(file.path(root, "9.9", "climate"), "9.9", 1986:1987, c(5, 7))
+  writeToyClimate(file.path(root, "9.9", "climate"), "9.9", 1986:1987, c(1, 3), variable = "Tmaxsm")
+  r <- readHindcastCovariates(root, "9.9", terra::setValues(g, 1))
+  expect_equal(names(r), c("CMD", "Tmaxsm")); expect_equal(r$Tmaxsm$value, c(1, 3)); expect_equal(r$CMD$year, 1986:1987)
+})
+
 ## One year, two parameter sets in one folder (paramSet column), 3 reps each; set 2 has twice the area of set 1
 mkTwoSets <- function(root, elf, years = c(1986L, 1991L)) {
   for (y in years) {
