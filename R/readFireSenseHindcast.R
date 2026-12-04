@@ -151,7 +151,7 @@ toScoredIndex <- function(scoredCells, n) { i <- integer(n); i[scoredCells] <- s
 #' `hindcast_observedPoints.gpkg` and `hindcast_observedPolys.gpkg`; the other years' observed points and polygons come from the record `rec` (as [readHindcastObserved()]). Each year is reduced as
 #' it is read ([ignitionYear()], the burned cells of each run), so no stack of maps is held. Burns are on the cells of `core` (the burnable core, as the other tests count them).
 #' @param rec [observedRecord()]. @param hindcastDir,elf,scored,sets As [readHindcastSim()]. @param core [hindcastCore()].
-#' @return `list(ign, burn)`, see the top of `R/spatialTests.R` (`burn` also has `grid` and `gridCell`, the grid and the grid cell of each scored cell, `runIds`, the run of [readHindcastSim()] of each burn run,
+#' @return `list(ign, burn)`, see the top of `R/spatialTests.R` (`burn` also has `grid` and `gridCell`, the grid of `core` and the grid cell of each scored cell: the burn maps' grid, which can be finer than the ignition maps', `runIds`, the run of [readHindcastSim()] of each burn run,
 #'   and in `sim` a `fire` column, the fire's number in its run: its burn ID); `NULL` when the hindcast has no ignition maps.
 readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
   dirs <- function(y) file.path(hindcastDir, elf, y, sets)
@@ -180,7 +180,7 @@ readHindcastLocation <- function(rec, hindcastDir, elf, scored, sets, core) {
   runIds <- perYear[[1]]$runIds
   if (!all(vapply(perYear, function(x) identical(x$runIds, runIds), TRUE))) stop(elf, ": the burn maps of the scored years are not of the same runs")
   list(ign = list(grid = grid, points = pointsOf, sim = lapply(perYear, `[[`, "ign")),
-       burn = list(nCells = length(scoredCells), nRuns = perYear[[1]]$nRuns, runIds = runIds, obs = obsBurn, sim = lapply(perYear, `[[`, "burn"), grid = grid, gridCell = scoredCells))
+       burn = list(nCells = length(scoredCells), nRuns = perYear[[1]]$nRuns, runIds = runIds, obs = obsBurn, sim = lapply(perYear, `[[`, "burn"), grid = gridOf(core), gridCell = scoredCells))
 }
 
 ## The run (as `run` of [readHindcastSim()]) of each `hindcast_burnID_rep<NN>.tif` of `files`: rep NN of the `hindcast_reps.csv` beside it
