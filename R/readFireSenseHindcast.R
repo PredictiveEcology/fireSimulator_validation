@@ -255,16 +255,26 @@ readHindcastCovariate <- function(hindcastDir, elf, core, variable = "CMD") {
   data.frame(year = as.integer(sub(".*_(\\d{4})$", "\\1", names(r))), value = v)
 }
 
-#' The ledger row of an ELF: what the gates need
+#' ELF medians of every annual climate covariate the fit can use
+#'
+#' [readHindcastCovariate()] for each variable of `fireSenseUtils::climateCovRanges` the hindcast has the file of; a variable without one is left out.
+#' @param hindcastDir,elf,core As [readHindcastCovariate()]. @param variables Climate variables.
+#' @return Named list of `data.frame(year, value)`.
+readHindcastCovariates <- function(hindcastDir, elf, core, variables = names(fireSenseUtils::climateCovRanges))
+  Filter(Negate(is.null), stats::setNames(lapply(variables, function(v) tryCatch(readHindcastCovariate(hindcastDir, elf, core, v), error = function(e) NULL)), variables))
+
+#' The ledger row of an ELF: what the gates and the residual climate signal need
 #'
 #' @param ledgerFile A spread-fit ledger `.rds` (`fireSenseParams_*.rds`; the caller downloads it). @param elf ELF (`polygonID`).
-#' @return List: `objective` (`objFunVal` of the kept sets), `pc` (`maxAsymptote` of each kept set) and `p50`
-#'   (`NULL` when the ledger has no power-law columns).
+#' @return List: `objective` (`objFunVal` of the kept sets), `pc` (`maxAsymptote` of each kept set), `p50`
+#'   (`NULL` when the ledger has no power-law columns), `params` (the kept sets' coefficients, one row per set) and `covMinMax`
+#'   (`covMinMax_spread`, the ranges the covariates were scaled with; `NULL` when the ledger has none).
 readLedgerRow <- function(ledgerFile, elf) {
   sp <- readRDS(ledgerFile); i <- which(sp$polygonID == elf)[1]
   p <- sp$params[[i]]
   list(objective = as.numeric(unlist(sp$objFunVal[[i]])), pc = as.numeric(p[["maxAsymptote"]]),
-       p50 = if ("powerLawPc50_spread" %in% names(sp)) sp$powerLawPc50_spread[[i]] else NULL)
+       p50 = if ("powerLawPc50_spread" %in% names(sp)) sp$powerLawPc50_spread[[i]] else NULL,
+       params = as.data.frame(p), covMinMax = if ("covMinMax_spread" %in% names(sp)) as.data.frame(sp$covMinMax_spread[[i]]))
 }
 
 #' Burnable area and burn rate of an ELF
@@ -306,10 +316,12 @@ readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath,
   starts <- readHindcastStarts(hindcastDir, elf, done, sets)
   if (is.na(inSample)) inSample <- hindcastInSample(starts, sim$simYears)
   if (inSample && !is.null(location) && !is.null(starts)) location$seeded <- readHindcastSeeded(starts, hindcastDir, elf, done, sets, hindcastFlammable(burnMap), location$burn$gridCell)
+  covariates <- readHindcastCovariates(covariateDir, elf, core)
+  if (is.null(covariates$CMD)) readHindcastCovariate(covariateDir, elf, core)   # the fit's covariate: stops, naming the missing file
   fit <- if (is.null(ledgerFile)) list() else readLedgerRow(ledgerFile, elf)
   fit$fitAreaHa <- obs$fitAreaHa; fit$totalAreaHa <- obs$nbacAreaHa
   c(list(elf = elf), sim, obs[c("obsYears", "obsSizes", "escapeSizeHa", "fireCauses")], burnRate(core, obs$obsYears),
-    list(covariate = readHindcastCovariate(covariateDir, elf, core), fit = fit, location = location, inSample = inSample))
+    list(covariate = covariates$CMD, covariates = covariates, fit = fit, location = location, inSample = inSample))
 }
 
 #' The files [readFireSenseHindcast()] reads for one ELF
@@ -326,7 +338,7 @@ hindcastReadFiles <- function(elf, hindcastDir, inputsDir, covariateDir, ledgerF
 
 ## the inner functions readFireSenseHindcast() calls: Cache() sees the body of the function it is given, not of these
 readerCallees <- c("hindcastFinishedYears", "readHindcastSim", "hindcastBurnMap", "hindcastCore", "hindcastFlammable", "observedRecord",
-                   "buildObservedRecord", "readHindcastObserved", "readLedgerRow", "burnRate", "readHindcastCovariate", "fread0",
+                   "buildObservedRecord", "readHindcastObserved", "readLedgerRow", "burnRate", "readHindcastCovariate", "readHindcastCovariates", "fread0",
                    "readHindcastLocation", "ignitionYear", "hindcastSet", "hindcastRun", "gridOf", "toScoredIndex", "readHindcastSetFiles", "rasterizedValues", "readHindcastStarts", "hindcastInSample", "readHindcastSeeded")
 
 #' Read every finished ELF's hindcast, each read cached

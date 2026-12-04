@@ -11,13 +11,33 @@ climateRef <- c(difference = 0, ratio = 1)[climateKind]; names(climateRef) <- na
 ## the scored years and the covariate standardised over them (`list(years, z)`), or NULL when the ELF has no usable covariate
 climateInputs <- function(elf) {
   years <- scoredYears(elf)
-  cv <- covariateOf(elf, years)
-  if (is.null(elf$covariate) || anyNA(cv) || length(years) < 3 || stats::sd(cv) == 0) return(NULL)
-  list(years = years, z = (cv - mean(cv)) / stats::sd(cv))
+  z <- zScore(covariateOf(elf, years))
+  if (is.null(elf$covariate) || anyNA(z)) return(NULL)
+  list(years = years, z = z)
+}
+
+## `v` standardised over its years (mean 0, SD 1); all NA with a missing value, fewer than 3 years or a constant
+zScore <- function(v) if (anyNA(v) || length(v) < 3 || stats::sd(v) == 0) rep(NA_real_, length(v)) else (v - mean(v)) / stats::sd(v)
+
+## log(sim / obs) with an offset added to both (0: none); NA where it is not finite (a quantity of 0 without offset)
+logRatio <- function(sim, obs, offset = 0) { r <- log((sim + offset) / (obs + offset)); r[!is.finite(r)] <- NA_real_; r }
+
+## the median over runs of the area of each of `years` (0 for a year without runs)
+medianAreaBy <- function(elf, years) vapply(years, function(y) { a <- elf$simYears$area50[elf$simYears$year == y]; if (length(a)) stats::median(a) else 0 }, 0)
+
+## the slope of `y` on `z` (and its standard error and the n of years), with `z2` also in the model when given; NA with fewer than `minN` finite years or a constant covariate
+olsSlope <- function(y, z, z2 = NULL, minN = 8L) {
+  d <- data.frame(y = y, z = z); if (!is.null(z2)) d$z2 <- z2
+  d <- d[stats::complete.cases(d) & is.finite(d$y), , drop = FALSE]
+  out <- c(slope = NA_real_, se = NA_real_, n = nrow(d))
+  if (nrow(d) < minN || any(vapply(d[-1], stats::sd, 0) == 0)) return(out)
+  f <- stats::coef(suppressWarnings(summary(stats::lm(if (is.null(z2)) y ~ z else y ~ z + z2, d))))   # a perfect fit (toy data) warns about its SE
+  if ("z" %in% rownames(f)) out[c("slope", "se")] <- f["z", 1:2]
+  out
 }
 
 ## the slope of `y` (a log value; years with a non-finite value are left out) on `z`: NA with fewer than 3 years
-logSlope <- function(y, z) { k <- is.finite(y); if (sum(k) < 3) NA_real_ else unname(stats::coef(stats::lm(y[k] ~ z[k]))[2]) }
+logSlope <- function(y, z) unname(olsSlope(y, z, minN = 3L)[["slope"]])
 
 ## The scored years of an ELF split by its own climate, from [climateInputs()]: `z` (covariate standardised over the scored years), `dry` (z at or above its 90% quantile: the driest 10%), `wet` (z at or below its median: the wetter half).
 ## NULL as climateInputs(). The one place the dry and wet years are chosen (the ELF's own climate and threshold).
@@ -184,11 +204,10 @@ climatePooledYears <- function(elfs, nBoot = 999, seed = 1) {
   yrs <- do.call(rbind, lapply(elfs, function(e) {
     g <- climateYears(e)
     if (is.null(g)) return(NULL)
-    sim <- vapply(g$years, function(y) { a <- e$simYears$area50[e$simYears$year == y]; if (length(a)) stats::median(a) else 0 }, 0)
-    data.frame(ELF = e$elf, year = g$years, sim = sim, obs = obsBy(e, "area50", g$years), dry = g$dry, wet = g$wet)
+    data.frame(ELF = e$elf, year = g$years, sim = medianAreaBy(e, g$years), obs = obsBy(e, "area50", g$years), dry = g$dry, wet = g$wet)
   }))
   if (is.null(yrs)) return(NULL)
-  stat <- function(d) c(ratio = if (sum(d$obs) > 0) sum(d$sim) / sum(d$obs) else NA_real_, medianRatio = exp(stats::median(log((d$sim + 1) / (d$obs + 1)))))
+  stat <- function(d) c(ratio = if (sum(d$obs) > 0) sum(d$sim) / sum(d$obs) else NA_real_, medianRatio = exp(stats::median(logRatio(d$sim, d$obs, 1))))
   do.call(rbind, lapply(names(climateGroups), function(m) {
     d <- yrs[yrs[[climateGroups[[m]]]], ]
     if (!nrow(d)) return(NULL)

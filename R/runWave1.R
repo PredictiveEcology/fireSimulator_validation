@@ -18,9 +18,10 @@
 #'   \item `burnableHa`, `burnRate`: burnable area (ha) and mean annual observed area burned over it (% per year, [burnRate()]); optional (NA = ordered last on the page).
 #'   \item `location`, `inSample`: optional; where fire happens (S6, S7, see `R/spatialTests.R`). `inSample = TRUE` marks a hindcast that spreads the observed escapes: S7 is not scored, and `location$seeded` gives S8 and S9 (see `R/escapeTests.R`).
 #'   \item `covariate`: `data.frame(year, value)`, the ELF median of the fit's climate covariate, every year.
+#'   \item `covariates`: optional; a named list of such tables, one per annual climate variable (the residual climate signal, [residualClimateTables()]). Without it `covariate` is the only one.
 #'   \item `fit`: list with `objective` (ledger objective values), `pipelineObjective` (the same objective recomputed by the
 #'     pipeline, per replicate; `NULL` if not available), `pc` (`p_c` of each kept set) and `p50`, `fitAreaHa` (area of the
-#'     fires the fit used) and `totalAreaHa` (observed area).
+#'     fires the fit used) and `totalAreaHa` (observed area); optional `params` (the kept sets' spread coefficients, one row per set) and `covMinMax` ([readLedgerRow()]).
 #' }
 #'
 #' @param elfs List of ELF inputs. @param minHa Smallest fire (ha) scored in the size tests: the escape size the inputs were built with. @param nBoot Bootstrap resamples. @param nNull Draws per year of the AD null.
@@ -28,7 +29,7 @@
 #' @param adFun The Anderson-Darling statistic (default fireSenseUtils').
 #' @return A list. `results`: tidy table `(test, null, level, ELF, measure, value, lo, hi, nELF, nUnits, verdict)`, `level`
 #'   being `"pooled"` or `"ELF"`; `gates`: `(ELF, gate, pass, value, detail, lo, hi, runLo, runHi, obsRank, nRuns, share100kha)` (`lo`, `hi`: bootstrap interval of `value` over runs; `runLo`, `runHi`: 2.5% and 97.5% of `value` over single runs; G2, G4, G6; `obsRank`: where the observed ranks among the single runs, `nRuns`: runs; G2, G4); `perELF`: named list (S1, S2, S3,
-#'   S4ad, S4largest, S5) of per-ELF-year tables; `bias`: the median run over the observation for area, the 10 largest fires, ignitions and escapes, per ELF and pooled ([biasTable()]; its rows are also in `results`, test `B`, the quantity in `null`); `climate`: the climate response of annual area burned, simulated over observed per ELF and pooled ([climateTable()]; its ratios are also in `results`, test `C`, the metric in `null`); `slopeSplit`: the climate slope split into the slopes of log ignitions, log escape rate and log mean escaped-fire size, simulated over observed as a difference, per ELF and pooled ([slopeSplitTable()]; its differences are also in `results`, test `C`, the part in `null`); `flagged`: ELFs for which G2 or G3 failed, whose skill tests are not meaningful.
+#'   S4ad, S4largest, S5) of per-ELF-year tables; `bias`: the median run over the observation for area, the 10 largest fires, ignitions and escapes, per ELF and pooled ([biasTable()]; its rows are also in `results`, test `B`, the quantity in `null`); `climate`: the climate response of annual area burned, simulated over observed per ELF and pooled ([climateTable()]; its ratios are also in `results`, test `C`, the metric in `null`); `slopeSplit`: the climate slope split into the slopes of log ignitions, log escape rate and log mean escaped-fire size, simulated over observed as a difference, per ELF and pooled ([slopeSplitTable()]; its differences are also in `results`, test `C`, the part in `null`); `residualClimate`: whether the log(sim / obs) residuals of area, mean and median fire size still trend with annual climate, per ELF and pooled ([residualClimateTables()]; written as `residualClimate_*.csv`); `flagged`: ELFs for which G2 or G3 failed, whose skill tests are not meaningful.
 runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed = 1, adFun = fireSenseUtils:::adStatistic) {
   if (!length(elfs)) stop("runWave1(): no ELFs to score")
   names(elfs) <- vapply(elfs, `[[`, "", "elf")
@@ -86,6 +87,7 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   climate <- climateTable(elfs)
   slopeSplit <- slopeSplitTable(elfs)
   climatePooled <- climatePooledYears(elfs, nBoot, seed)
+  residualClimate <- residualClimateTables(elfs, minHa)
   res <- rbind(skillRows, calRows, rankRows)
   judged <- res$level == "pooled" & res$measure %in% c("skill", "rhoDiff") & res$null %in% c("N1", "N2")   # N0 is a floor, not judged
   res$verdict <- ifelse(judged & is.finite(res$lo),
@@ -93,7 +95,7 @@ runWave1 <- function(elfs, minHa, nBoot = 999, nNull = 199, nPerm = 9999, seed =
   res <- res[, c("test", "null", "level", "ELF", "measure", "value", "lo", "hi", "nELF", "nUnits", "verdict")]
   res <- rbind(res, biasResultRows(bias), climateResultRows(climate), slopeSplitResultRows(slopeSplit), climatePooledResultRows(climatePooled), escapeResultRows(perELF[c("S8", "S9")], runs[c("S8", "S9")], nBoot, seed))
   rownames(res) <- NULL
-  list(results = res, gates = gates, bias = bias, climate = climate, slopeSplit = slopeSplit, climatePooled = climatePooled, perELF = perELF, flagged = flagged)
+  list(results = res, gates = gates, bias = bias, climate = climate, slopeSplit = slopeSplit, climatePooled = climatePooled, residualClimate = residualClimate, perELF = perELF, flagged = flagged)
 }
 
 bootRankRows <- function(rankD, nBoot, seed) {
