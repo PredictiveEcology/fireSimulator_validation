@@ -130,6 +130,10 @@ scoredMinHa <- function(p) if (is.na(p$minHa)) p$escapeSizeHa else p$minHa
     elfDir <- file.path(outputPath(sim), "elfs"); dir.create(elfDir, recursive = TRUE, showWarnings = FALSE)
     isDone <- function(e) length(hindcastFinishedYears(hc, e, yrs, sets)) == length(yrs)
     wanted <- setdiff(if (length(P(sim)$scoreELFs)) P(sim)$scoreELFs else list.files(hc), P(sim)$skipELFs)
+    if (length(P(sim)$scoreELFs)) {
+      if (!length(wanted)) stop("every ELF of scoreELFs is also in skipELFs: ", paste(P(sim)$scoreELFs, collapse = ", "))
+      if (length(missing <- setdiff(wanted, list.files(hc)))) stop("scoreELFs not in hindcastPath ", hc, ": ", paste(missing, collapse = ", "))
+    }
     done <- Filter(isDone, wanted)
     if (length(P(sim)$scoreELFs) && length(unfinished <- setdiff(wanted, done)))
       stop("scoreELFs not finished in ", hc, " (no hindcast of every one of hindcastYears ", min(yrs), "-", max(yrs), " in hindcastSets ", paste(sets, collapse = ", "), "): ",

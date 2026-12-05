@@ -285,5 +285,7 @@ test_that("scoreELFs reads and scores only the named ELFs; a named ELF that has 
   expect_setequal(elfsOf(runToyModule(root, a, hc)), c("9.9", "7.7"))   # default: every finished ELF
   expect_equal(elfsOf(runToyModule(root, a, hc, scoreELFs = "7.7")), "7.7")
   expect_equal(elfsOf(runToyModule(root, a, hc, scoreELFs = c("7.7", "9.9"), skipELFs = "9.9")), "7.7")
-  expect_error(runToyModule(root, a, hc, scoreELFs = c("7.7", "8.8")), "8.8")
+  expect_error(runToyModule(root, a, hc, scoreELFs = c("7.7", "8.8")), "not finished.*8.8")
+  expect_error(runToyModule(root, a, hc, scoreELFs = c("7.7", "6.6")), "not in hindcastPath.*6.6")   # no folder: a typo
+  expect_error(runToyModule(root, a, hc, scoreELFs = "7.7", skipELFs = "7.7"), "also in skipELFs")
 })
