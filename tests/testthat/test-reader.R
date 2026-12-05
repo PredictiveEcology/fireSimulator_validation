@@ -142,6 +142,22 @@ test_that("hindcastCore finds the core raster with or without the NRV folders", 
   }
 })
 
+test_that("hindcastCore places the core by cell centres when the rtml does not match the burn map's grid", {
+  ## burn map 10 x 10; the rtml starts one column east of it, so cropping it to the burn map leaves 9 columns
+  burn <- terra::rast(nrows = 10, ncols = 10, xmin = 0, xmax = 1000, ymin = 0, ymax = 1000, vals = 1)
+  rtml <- terra::rast(nrows = 12, ncols = 10, xmin = 100, xmax = 1100, ymin = -100, ymax = 1100, vals = 1)
+  rtml[, 6:10] <- 2                                                       # core: x > 600, columns 7-10 of the burn map
+  root <- withr::local_tempdir()
+  dir.create(file.path(root, "hc", "9.9", "1986", "1"), recursive = TRUE)
+  terra::writeRaster(burn, file.path(root, "hc", "9.9", "1986", "1", "hindcast_burnMap.tif"))
+  dir.create(file.path(root, "in", "9.9"), recursive = TRUE)
+  terra::writeRaster(rtml, file.path(root, "in", "9.9", "rtml_9.9.tif"))
+  core <- hindcastCore(file.path(root, "hc"), "9.9", file.path(root, "in"))
+  expect_true(terra::compareGeom(core, burn))
+  expect_setequal(unique(terra::colFromCell(core, which(terra::values(core)[, 1] == 1))), 7:10)
+  expect_equal(sum(terra::values(core), na.rm = TRUE), 40)
+})
+
 test_that("the core and the burnable raster are made from one read of the hindcast burn map", {
   g <- terra::rast(nrows = 2, ncols = 2, vals = c(1, NA, 1, 1))
   root <- withr::local_tempdir()
