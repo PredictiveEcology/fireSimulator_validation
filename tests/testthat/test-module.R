@@ -274,3 +274,16 @@ test_that("readHindcastELFs: the same hindcast under another root is a cache hit
   do.call(readHindcastELFs, elfReadArgs(root, "1.1", dtReader))
   expect_equal(length(readLines(counter)), 1L)
 })
+
+test_that("scoreELFs reads and scores only the named ELFs; a named ELF that has not finished stops the job naming it", {
+  skip_if_not_installed("SpaDES.core")
+  root <- withr::local_tempdir()
+  a <- toyElf(seed = 3, name = "9.9"); b <- toyElf(seed = 4, name = "7.7")
+  hc <- toyHindcastFiles(a, root); toyHindcastFiles(b, root)
+  dir.create(file.path(hc, "8.8"))                                      # an ELF with no finished year
+  elfsOf <- function(sim) vapply(sim$validationELFs, `[[`, "", "elf")
+  expect_setequal(elfsOf(runToyModule(root, a, hc)), c("9.9", "7.7"))   # default: every finished ELF
+  expect_equal(elfsOf(runToyModule(root, a, hc, scoreELFs = "7.7")), "7.7")
+  expect_equal(elfsOf(runToyModule(root, a, hc, scoreELFs = c("7.7", "9.9"), skipELFs = "9.9")), "7.7")
+  expect_error(runToyModule(root, a, hc, scoreELFs = c("7.7", "8.8")), "8.8")
+})

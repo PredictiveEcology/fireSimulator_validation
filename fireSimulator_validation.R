@@ -8,7 +8,7 @@ defineModule(sim, list(
   keywords = c("fire", "validation", "hindcast", "CRPS"),
   authors = c(person("Eliot", "McIntire", email = "eliot.mcintire@nrcan-rncan.gc.ca", role = c("aut", "cre"))),
   childModules = character(0),
-  version = list(fireSimulator_validation = "0.0.0.9031"),
+  version = list(fireSimulator_validation = "0.0.0.9032"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list(),
@@ -86,6 +86,9 @@ defineModule(sim, list(
                     "Mode 'weights': bySet scores of other years to select on (to tune and report on the same ELFs). NA: `weightsBySet`.",
                     cacheKey = FALSE), # only .inputObjects (never cached) reads the files; what it read is in init's key
     defineParameter("skipELFs", "character", character(0), NA, NA, "ELFs of hindcastPath left out."),
+    defineParameter("scoreELFs", "character", character(0), NA, NA,
+                    "ELFs of hindcastPath to read and score, less skipELFs; each must have finished all hindcastYears. Empty: every finished ELF. One per job lets the jobs of a campaign run without reading each other's ELFs.",
+                    cacheKey = FALSE), # only .inputObjects (never cached) reads it; the ELFs it gives are in init's key
     defineParameter("inputsPath", "character", NA_character_, NA, NA,
                     "Folder of the ELF input folders: <inputsPath>/<ELF>/ has rtml_<ELF>.tif, the spread-fit ledger fireSenseParams_*<ledgerSuffix>.rds and the NFDB_point_*.shp and NBAC_merged_*.shp observations (the latest of each).",
                     cacheKey = FALSE), # as hindcastPath
@@ -125,8 +128,12 @@ scoredMinHa <- function(p) if (is.na(p$minHa)) p$escapeSizeHa else p$minHa
     hc <- P(sim)$hindcastPath; yrs <- P(sim)$hindcastYears; sets <- P(sim)$hindcastSets; inp <- P(sim)$inputsPath
     obsDir <- file.path(outputPath(sim), "obs"); dir.create(obsDir, recursive = TRUE, showWarnings = FALSE)
     elfDir <- file.path(outputPath(sim), "elfs"); dir.create(elfDir, recursive = TRUE, showWarnings = FALSE)
-    done <- Filter(function(e) length(hindcastFinishedYears(hc, e, yrs, sets)) == length(yrs),
-                   setdiff(list.files(hc), P(sim)$skipELFs))
+    isDone <- function(e) length(hindcastFinishedYears(hc, e, yrs, sets)) == length(yrs)
+    wanted <- setdiff(if (length(P(sim)$scoreELFs)) P(sim)$scoreELFs else list.files(hc), P(sim)$skipELFs)
+    done <- Filter(isDone, wanted)
+    if (length(P(sim)$scoreELFs) && length(unfinished <- setdiff(wanted, done)))
+      stop("scoreELFs not finished in ", hc, " (no hindcast of every one of hindcastYears ", min(yrs), "-", max(yrs), " in hindcastSets ", paste(sets, collapse = ", "), "): ",
+           paste(unfinished, collapse = ", "))
     sim$validationELFs <- readHindcastELFs(done, hc, years = yrs, sets = sets, inputsDir = inp, ledgerSuffix = P(sim)$ledgerSuffix,
                                            covariateDir = if (is.na(P(sim)$covariatePath)) hc else P(sim)$covariatePath,
                                            obsCacheDir = obsDir, elfCacheDir = elfDir, fireCauses = P(sim)$fireCauses,
