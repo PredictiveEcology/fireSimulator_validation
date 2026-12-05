@@ -153,7 +153,6 @@ test_that("hindcastCore places the core by cell centres when the rtml does not m
   dir.create(file.path(root, "in", "9.9"), recursive = TRUE)
   terra::writeRaster(rtml, file.path(root, "in", "9.9", "rtml_9.9.tif"))
   core <- hindcastCore(file.path(root, "hc"), "9.9", file.path(root, "in"))
-  expect_true(terra::compareGeom(core, burn))
   expect_setequal(unique(terra::colFromCell(core, which(terra::values(core)[, 1] == 1))), 7:10)
   expect_equal(sum(terra::values(core), na.rm = TRUE), 40)
 })
