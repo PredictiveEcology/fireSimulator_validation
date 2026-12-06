@@ -64,8 +64,8 @@ hindcastBurnMap <- function(hindcastDir, elf) terra::rast(Sys.glob(file.path(hin
 #' @return `SpatRaster`.
 hindcastCore <- function(hindcastDir, elf, inputsDir = "/mnt/fast/inputs", burnMap = hindcastBurnMap(hindcastDir, elf)) {
   rtml <- file.path(inputsDir, elf, c("", "NRV/370/1"), paste0("rtml_", elf, ".tif"))
-  zone <- terra::crop(terra::rast(rtml[file.exists(rtml)][1]), burnMap)
-  terra::setValues(burnMap, ifelse(fireSenseUtils::inELFCore(seq_len(terra::ncell(zone)), zone) & !is.na(terra::values(burnMap)[, 1]), 1, NA))
+  core <- fireSenseUtils::inELFCore(seq_len(terra::ncell(burnMap)), terra::rast(rtml[file.exists(rtml)][1]), grid = burnMap)
+  terra::setValues(burnMap, ifelse(core & !is.na(terra::values(burnMap)[, 1]), 1, NA))
 }
 
 #' The burnable cells of the hindcast grid, core and buffer (1 where the simulation can burn, NA elsewhere)
