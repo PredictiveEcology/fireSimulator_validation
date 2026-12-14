@@ -1,10 +1,10 @@
 ## Shared climate folder, and scoring per parameter set. Synthetic hindcast folders, no fit inputs.
 
 ## a CMD raster stack of `vals` (one layer per year of `years`) written to `dir`
-writeToyClimate <- function(dir, elf, years, vals, variable = "CMD") {
+writeToyClimate <- function(dir, elf, years, vals, variable = "CMD", prefix = paste0(variable, "_")) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   g <- terra::rast(nrows = 10, ncols = 10, xmin = 0, xmax = 10000, ymin = 0, ymax = 10000, crs = "EPSG:3978", vals = 0)
-  terra::writeRaster(terra::rast(lapply(vals, function(v) terra::setValues(g, v))) |> stats::setNames(paste0(variable, "_", years)),
+  terra::writeRaster(terra::rast(lapply(vals, function(v) terra::setValues(g, v))) |> stats::setNames(paste0(prefix, years)),
                      file.path(dir, paste0(variable, "_historical_", elf, ".tif")))
   g
 }
@@ -26,10 +26,25 @@ test_that("readHindcastCovariate reads the file the run recorded, in a release s
   expect_equal(r$year, 1986:1987); expect_equal(r$value, c(5, 7))
 })
 
+test_that("readHindcastCovariate reads layers named year<YYYY> (canClimateData 1.2.0) and stops on layers with no year", {
+  root <- withr::local_tempdir()
+  cdir <- file.path(root, "13.1", "climate", "cna-v7.70-1arcmin")
+  g <- writeToyClimate(cdir, "13.1", 1986:1987, c(5, 7), prefix = "year")
+  writeClimateRecord(root, "13.1", file.path(cdir, "CMD_historical_13.1.tif"))
+  r <- readHindcastCovariate(root, "13.1", terra::setValues(g, 1))
+  expect_equal(r$year, 1986:1987); expect_equal(r$value, c(5, 7))
+  writeToyClimate(file.path(root, "14.1", "climate"), "14.1", c("aa", "bb"), c(5, 7), prefix = "layer_")
+  writeClimateRecord(root, "14.1", file.path(root, "14.1", "climate", "CMD_historical_14.1.tif"))
+  expect_error(readHindcastCovariate(root, "14.1", terra::setValues(g, 1)), "no year at the end of the layer names layer_aa")
+})
+
 test_that("readHindcastCovariate re-anchors a recorded path of another machine at hindcastDir", {
   root <- withr::local_tempdir()
   g <- writeToyClimate(file.path(root, "9.9", "climate", "cna-v7.70-1arcmin"), "9.9", 1986:1987, c(5, 7))
   writeClimateRecord(root, "9.9", "/gpfs/elsewhere/hindcast_X/9.9/climate/cna-v7.70-1arcmin/CMD_historical_9.9.tif")
+  expect_equal(readHindcastCovariate(root, "9.9", terra::setValues(g, 1))$value, c(5, 7))
+  ## the ELF id is a folder name, not a regex: "9x9" must not match "9.9"
+  writeClimateRecord(root, "9.9", "/elsewhere/9x9/9.9/climate/cna-v7.70-1arcmin/CMD_historical_9.9.tif")
   expect_equal(readHindcastCovariate(root, "9.9", terra::setValues(g, 1))$value, c(5, 7))
   ## the older campaigns recorded a file in the year folder
   root2 <- withr::local_tempdir()

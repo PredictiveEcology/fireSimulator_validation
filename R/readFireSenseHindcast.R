@@ -267,7 +267,8 @@ readHindcastCovariate <- function(hindcastDir, elf, core, variable = "CMD") {
   f <- unique(used$sourceFile[used$source == "historical" & used$variable == variable])
   if (!length(f)) stop(rec[1], " has no row with source 'historical' and variable '", variable, "'")
   if (!file.exists(f[1])) {
-    f <- file.path(elfDir, sub(paste0("^.*/", elf, "/"), "", f[1]))
+    parts <- strsplit(f[1], "/", fixed = TRUE)[[1]]                    # the ELF id is matched as a folder name, not a regex
+    f <- do.call(file.path, as.list(c(elfDir, parts[-seq_len(max(c(0L, which(parts == elf))))])))
     if (!file.exists(f)) stop("the climate file recorded in ", rec[1], " is not there, nor under ", elfDir, ": ", f)
   }
   f <- f[1]
@@ -275,7 +276,9 @@ readHindcastCovariate <- function(hindcastDir, elf, core, variable = "CMD") {
   cr <- terra::crop(r, terra::ext(core))
   m <- if (terra::compareGeom(cr, core, stopOnError = FALSE)) core else terra::resample(core, cr, "near")
   v <- apply(terra::values(terra::mask(cr, m)), 2, stats::median, na.rm = TRUE)
-  data.frame(year = as.integer(sub(".*_(\\d{4})$", "\\1", names(r))), value = v)
+  year <- suppressWarnings(as.integer(sub("^.*?(\\d{4})$", "\\1", names(r))))     # CMD_1986 (older files) or year1986 (canClimateData 1.2.0)
+  if (anyNA(year)) stop(f, ": no year at the end of the layer names ", toString(utils::head(names(r)[is.na(year)], 3)))
+  data.frame(year = year, value = v)
 }
 
 #' The ledger row of an ELF: what the gates need
