@@ -9,21 +9,42 @@ writeToyClimate <- function(dir, elf, years, vals, variable = "CMD") {
   g
 }
 
-test_that("readHindcastCovariate finds the climate in a year folder (old layout)", {
+## the record a hindcast run writes: which climate file it read
+writeClimateRecord <- function(root, elf, sourceFile, year = 1986L, set = 1L, variable = "CMD") {
+  d <- file.path(root, elf, year, set); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  write.csv(data.frame(simYear = 1986:1987, climateYear = 1986:1987, source = c("historical", "historical"),
+                       variable = variable, sourceFile = sourceFile, sourceMd5 = "x", layer = 1:2, yearFile = 1986:1987),
+            file.path(d, "climateYearsUsed.csv"), row.names = FALSE)
+}
+
+test_that("readHindcastCovariate reads the file the run recorded, in a release subfolder", {
   root <- withr::local_tempdir()
-  g <- writeToyClimate(file.path(root, "9.9", 1986, 1, "climate"), "9.9", 1986:1987, c(5, 7))
+  cdir <- file.path(root, "9.9", "climate", "cna-v7.70-1arcmin")
+  g <- writeToyClimate(cdir, "9.9", 1986:1987, c(5, 7))
+  writeClimateRecord(root, "9.9", file.path(cdir, "CMD_historical_9.9.tif"))
   r <- readHindcastCovariate(root, "9.9", terra::setValues(g, 1))
   expect_equal(r$year, 1986:1987); expect_equal(r$value, c(5, 7))
 })
 
-test_that("readHindcastCovariate finds the climate in one shared folder per ELF (new layout), which wins over a year folder", {
+test_that("readHindcastCovariate re-anchors a recorded path of another machine at hindcastDir", {
   root <- withr::local_tempdir()
-  g <- writeToyClimate(file.path(root, "9.9", "climate"), "9.9", 1986:1987, c(5, 7))
-  dir.create(file.path(root, "9.9", 1986, 1), recursive = TRUE)          # a year folder with no climate copy
-  r <- readHindcastCovariate(root, "9.9", terra::setValues(g, 1))
-  expect_equal(r$value, c(5, 7))
-  writeToyClimate(file.path(root, "9.9", 1986, 1, "climate"), "9.9", 1986:1987, c(50, 70))
+  g <- writeToyClimate(file.path(root, "9.9", "climate", "cna-v7.70-1arcmin"), "9.9", 1986:1987, c(5, 7))
+  writeClimateRecord(root, "9.9", "/gpfs/elsewhere/hindcast_X/9.9/climate/cna-v7.70-1arcmin/CMD_historical_9.9.tif")
   expect_equal(readHindcastCovariate(root, "9.9", terra::setValues(g, 1))$value, c(5, 7))
+  ## the older campaigns recorded a file in the year folder
+  root2 <- withr::local_tempdir()
+  writeToyClimate(file.path(root2, "9.9", 1986, 1, "climate"), "9.9", 1986:1987, c(50, 70))
+  writeClimateRecord(root2, "9.9", "/elsewhere/9.9/1986/1/climate/CMD_historical_9.9.tif")
+  expect_equal(readHindcastCovariate(root2, "9.9", terra::setValues(g, 1))$value, c(50, 70))
+})
+
+test_that("readHindcastCovariate stops with a clear message when the record or the file is missing", {
+  root <- withr::local_tempdir()
+  g <- writeToyClimate(file.path(root, "9.9", "climate", "cna-v7.70-1arcmin"), "9.9", 1986:1987, c(5, 7))
+  expect_error(readHindcastCovariate(root, "9.9", terra::setValues(g, 1)), "climateYearsUsed.csv")
+  writeClimateRecord(root, "9.9", "/x/9.9/climate/nope/CMD_historical_9.9.tif", variable = "CMD")
+  expect_error(readHindcastCovariate(root, "9.9", terra::setValues(g, 1)), "not there")
+  expect_error(readHindcastCovariate(root, "9.9", terra::setValues(g, 1), variable = "Tmax"), "variable 'Tmax'")
 })
 
 ## One year, two parameter sets in one folder (paramSet column), 3 reps each; set 2 has twice the area of set 1
