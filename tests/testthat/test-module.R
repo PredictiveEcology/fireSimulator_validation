@@ -22,6 +22,9 @@ toyHindcastFiles <- function(e, root) {
     terra::writeRaster(g, file.path(d, "hindcast_burnMap.tif"))
     terra::writeRaster(terra::rast(lapply(seq_along(rec), function(i) terra::setValues(g, e$covariate$value[i]))) |>
                          stats::setNames(paste0("CMD_", rec)), file.path(d, "climate", paste0("CMD_historical_", e$elf, ".tif")))
+    write.csv(data.frame(simYear = rec, climateYear = rec, source = "historical", variable = "CMD",
+                         sourceFile = file.path(d, "climate", paste0("CMD_historical_", e$elf, ".tif")), sourceMd5 = "x"),
+              file.path(d, "climateYearsUsed.csv"), row.names = FALSE)     # what a hindcast run records
   }
   sp <- data.frame(polygonID = e$elf); sp$params <- list(data.frame(maxAsymptote = e$fit$pc)); sp$objFunVal <- list(e$fit$objective)
   saveRDS(sp, file.path(inp, "fireSenseParams_1986-2024_toy_suffix.rds"))
@@ -108,8 +111,8 @@ test_that("the module writes wave1_bySet.csv only when bySet = TRUE", {
   expect_equal(nrow(b), 1L); expect_equal(as.character(b$ELF), "9.9")
 })
 
-## move every climate folder of `hc` to the same place under `ref`
-moveClimate <- function(hc, ref) for (d in list.dirs(hc)[basename(list.dirs(hc)) == "climate"]) {
+## move every climate folder and its record (climateYearsUsed.csv) of `hc` to the same place under `ref`
+moveClimate <- function(hc, ref) for (d in list.files(hc, "^climate$|^climateYearsUsed\\.csv$", recursive = TRUE, include.dirs = TRUE, full.names = TRUE)) {
   to <- file.path(ref, sub(paste0(hc, "/"), "", d, fixed = TRUE)); dir.create(dirname(to), recursive = TRUE, showWarnings = FALSE)
   file.rename(d, to)
 }
@@ -120,7 +123,7 @@ test_that("a replay hindcast, which saves no climate, is scored with covariatePa
   e <- toyElf(seed = 3, name = "9.9")
   hc <- toyHindcastFiles(e, root)
   ref <- file.path(root, "reference"); moveClimate(hc, ref)              # the reference hindcast keeps the climate
-  expect_error(runToyModule(root, e, hc), "no CMD_historical_9.9.tif in")
+  expect_error(runToyModule(root, e, hc), "climateYearsUsed.csv")
   sim <- runToyModule(root, e, hc, covariatePath = ref)
   expect_equal(sim$validationELFs[[1]]$covariate$value, e$covariate$value, tolerance = 1e-6)   # a float32 raster
 })

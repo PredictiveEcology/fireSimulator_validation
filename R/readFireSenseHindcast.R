@@ -253,20 +253,32 @@ readHindcastSeeded <- function(starts, hindcastDir, elf, scored, sets, flammable
 
 #' ELF median of the fit's climate covariate (CMD) for every year of the record
 #'
-#' Reads `climate/CMD_historical_<ELF>.tif` (one layer per year) and takes its median over the core. The file is looked for in
-#' `<hindcastDir>/<ELF>/climate/` (one shared folder per ELF, `canClimateData`'s `outputDir`), then in the `climate` folder of the first
-#' year and set that has it.
+#' Reads the climate file the hindcast used and takes its median over the core (one layer per year). Where the file is is not guessed:
+#' every hindcast run writes `<hindcastDir>/<ELF>/<year>/<set>/climateYearsUsed.csv`, whose `sourceFile` (rows with `source == "historical"`
+#' and this `variable`) is the path of the file it read. If that path does not exist (the hindcast folder was moved or copied to
+#' another machine), the part after `/<ELF>/` is looked for under `<hindcastDir>/<ELF>`.
 #' @param hindcastDir,elf As above. @param core [hindcastCore()]. @param variable Climate variable of the fit.
 #' @return `data.frame(year, value)`.
 readHindcastCovariate <- function(hindcastDir, elf, core, variable = "CMD") {
-  nm <- paste0(variable, "_historical_", elf, ".tif")
-  f <- c(Sys.glob(file.path(hindcastDir, elf, "climate", nm)), Sys.glob(file.path(hindcastDir, elf, "*", "*", "climate", nm)))[1]
-  if (is.na(f)) stop("no ", nm, " in ", file.path(hindcastDir, elf), " (climate/ or <year>/<set>/climate/)")
+  elfDir <- file.path(hindcastDir, elf)
+  rec <- Sys.glob(file.path(elfDir, "*", "*", "climateYearsUsed.csv"))
+  if (!length(rec)) stop("no climateYearsUsed.csv in ", file.path(elfDir, "<year>", "<set>"), ": cannot tell which climate file the hindcast used")
+  used <- data.table::fread(rec[1])
+  f <- unique(used$sourceFile[used$source == "historical" & used$variable == variable])
+  if (!length(f)) stop(rec[1], " has no row with source 'historical' and variable '", variable, "'")
+  if (!file.exists(f[1])) {
+    parts <- strsplit(f[1], "/", fixed = TRUE)[[1]]                    # the ELF id is matched as a folder name, not a regex
+    f <- do.call(file.path, as.list(c(elfDir, parts[-seq_len(max(c(0L, which(parts == elf))))])))
+    if (!file.exists(f)) stop("the climate file recorded in ", rec[1], " is not there, nor under ", elfDir, ": ", f)
+  }
+  f <- f[1]
   r <- terra::rast(f)
   cr <- terra::crop(r, terra::ext(core))
   m <- if (terra::compareGeom(cr, core, stopOnError = FALSE)) core else terra::resample(core, cr, "near")
   v <- apply(terra::values(terra::mask(cr, m)), 2, stats::median, na.rm = TRUE)
-  data.frame(year = as.integer(sub(".*_(\\d{4})$", "\\1", names(r))), value = v)
+  year <- suppressWarnings(as.integer(sub("^.*?(\\d{4})$", "\\1", names(r))))     # CMD_1986 (older files) or year1986 (canClimateData 1.2.0)
+  if (anyNA(year)) stop(f, ": no year at the end of the layer names ", toString(utils::head(names(r)[is.na(year)], 3)))
+  data.frame(year = year, value = v)
 }
 
 #' The ledger row of an ELF: what the gates need
@@ -332,7 +344,7 @@ readFireSenseHindcast <- function(elf, hindcastDir, ledgerFile = NULL, nfdbPath,
 #' sidecar files) of the scored `years` and `sets`. @param elf,hindcastDir,inputsDir,covariateDir,ledgerFile,nfdbPath,nbacPath,years,sets As [readFireSenseHindcast()].
 #' @return Character vector of the files that exist.
 hindcastReadFiles <- function(elf, hindcastDir, inputsDir, covariateDir, ledgerFile, nfdbPath, nbacPath, years, sets) {
-  hc <- function(d) list.files(file.path(d, elf, c("climate", outer(years, sets, file.path))), "^hindcast_.*\\.(csv|tif|gpkg)$|^[A-Za-z]+_historical_.*\\.tif$|^fireSense_burnSummary\\.csv$", recursive = TRUE, full.names = TRUE)
+  hc <- function(d) list.files(file.path(d, elf, c("climate", outer(years, sets, file.path))), "^hindcast_.*\\.(csv|tif|gpkg)$|^[A-Za-z]+_historical_.*\\.tif$|^climateYearsUsed\\.csv$|^fireSense_burnSummary\\.csv$", recursive = TRUE, full.names = TRUE)
   shp <- unlist(lapply(c(nfdbPath, nbacPath), function(f) Sys.glob(paste0(tools::file_path_sans_ext(f), ".*"))))
   f <- c(hc(hindcastDir), hc(covariateDir), Sys.glob(file.path(inputsDir, elf, c("", "NRV/370/1"), paste0("rtml_", elf, ".tif"))), ledgerFile, shp)
   sort(unique(f[file.exists(f)]))
